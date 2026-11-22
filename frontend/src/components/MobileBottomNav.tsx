@@ -2,83 +2,80 @@
 
 import React from "react";
 
-export type MobileTab = "opportunities" | "watchlist" | "papertrading" | "research" | "profile";
+export type MobileTab = "explore" | "watchlist" | "trade" | "portfolio" | "account";
 
 interface MobileBottomNavProps {
   activeTab: MobileTab;
   onChangeTab: (tab: MobileTab) => void;
-  holdingsCount?: number;
-  userName?: string;
+  positionsCount?: number;
 }
 
 export default function MobileBottomNav({
   activeTab,
   onChangeTab,
-  holdingsCount = 0,
-  userName = "User"
+  positionsCount = 0,
 }: MobileBottomNavProps) {
   const navItems = [
     {
-      id: "opportunities" as MobileTab,
+      id: "explore" as MobileTab,
       label: "Explore",
       icon: (
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="10" />
+          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
         </svg>
-      )
+      ),
     },
     {
       id: "watchlist" as MobileTab,
       label: "Watchlist",
       icon: (
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
         </svg>
-      )
+      ),
     },
     {
-      id: "papertrading" as MobileTab,
-      label: "Paper Trade",
-      badge: holdingsCount > 0 ? holdingsCount : undefined,
+      id: "trade" as MobileTab,
+      label: "Trade",
       icon: (
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <line x1="12" y1="1" x2="12" y2="23" />
-          <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="23 6 13.5 15.5 8.5 10.5 1 18" />
+          <polyline points="17 6 23 6 23 12" />
         </svg>
-      )
+      ),
     },
     {
-      id: "research" as MobileTab,
-      label: "AI Research",
+      id: "portfolio" as MobileTab,
+      label: "Portfolio",
+      badge: positionsCount > 0 ? positionsCount : undefined,
       icon: (
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="11" cy="11" r="8" />
-          <line x1="21" y1="21" x2="16.65" y2="16.65" />
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="2" y="7" width="20" height="14" rx="2" ry="2" />
+          <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" />
         </svg>
-      )
+      ),
     },
     {
-      id: "profile" as MobileTab,
-      label: userName.length > 8 ? `${userName.slice(0, 7)}…` : userName,
+      id: "account" as MobileTab,
+      label: "Account",
       icon: (
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
           <circle cx="12" cy="7" r="4" />
         </svg>
-      )
-    }
+      ),
+    },
   ];
 
   return (
-    <nav
-      className="mobile-bottom-nav"
-      aria-label="Mobile Navigation"
-    >
+    <nav className="mobile-bottom-nav" aria-label="Mobile Navigation">
       {navItems.map((item) => {
         const isActive = activeTab === item.id;
         return (
           <button
             key={item.id}
+            type="button"
             onClick={() => onChangeTab(item.id)}
             style={{
               flex: 1,
@@ -96,31 +93,29 @@ export default function MobileBottomNav({
               minHeight: "48px",
               position: "relative",
               transition: "all 0.15s ease",
-              outline: "none"
+              outline: "none",
             }}
           >
-            {/* Active Indicator Top Bar */}
             {isActive && (
               <span
                 style={{
                   position: "absolute",
                   top: 0,
-                  width: "28px",
+                  width: "26px",
                   height: "3px",
                   borderRadius: "0 0 3px 3px",
-                  background: "var(--accent-ml)"
+                  background: "var(--accent-ml)",
                 }}
               />
             )}
 
-            {/* Icon with optional badge */}
             <div style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center" }}>
               {item.icon}
               {item.badge !== undefined && (
                 <span
                   style={{
                     position: "absolute",
-                    top: "-4px",
+                    top: "-5px",
                     right: "-10px",
                     background: "var(--color-buy)",
                     color: "#ffffff",
@@ -128,12 +123,11 @@ export default function MobileBottomNav({
                     fontWeight: "800",
                     padding: "1px 5px",
                     borderRadius: "10px",
-                    minWidth: "16px",
-                    height: "16px",
+                    minWidth: "15px",
+                    height: "15px",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    boxShadow: "0 2px 6px rgba(5, 150, 105, 0.4)"
                   }}
                 >
                   {item.badge}
@@ -141,17 +135,12 @@ export default function MobileBottomNav({
               )}
             </div>
 
-            {/* Label */}
             <span
               style={{
-                fontSize: "clamp(9px, 2.5vw, 10.5px)",
+                fontSize: "10.5px",
                 fontWeight: isActive ? "800" : "600",
-                letterSpacing: "-0.2px",
                 lineHeight: 1.1,
-                maxWidth: "100%",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap"
+                whiteSpace: "nowrap",
               }}
             >
               {item.label}
@@ -162,4 +151,3 @@ export default function MobileBottomNav({
     </nav>
   );
 }
-

@@ -156,23 +156,23 @@ export default function UserProfileView({
           </div>
         </div>
 
-        {/* Action Button: Jump to Paper Trading */}
+        {/* Action Button: Jump to Portfolio */}
         <button
-          onClick={() => onNavigateTab("papertrading")}
+          type="button"
+          onClick={() => onNavigateTab("portfolio")}
           style={{
             width: "100%",
             padding: "10px",
             borderRadius: "8px",
             background: "var(--accent-ml)",
             color: "#ffffff",
-            fontWeight: "800",
+            fontWeight: "700",
             fontSize: "13px",
             border: "none",
             cursor: "pointer",
-            boxShadow: "0 4px 12px rgba(79, 70, 229, 0.25)"
           }}
         >
-          View Full Paper Trading Portfolio →
+          View Portfolio Positions →
         </button>
       </div>
 
@@ -339,13 +339,6 @@ export default function UserProfileView({
             <span>Reset {activeUser.name}&apos;s Funds to ₹1,00,000</span>
           </button>
         )}
-      </div>
-
-      {/* App & System Information */}
-      <div className="glass-panel" style={{ padding: "clamp(12px, 3.5vw, 16px)", fontSize: "11px", color: "var(--color-text-muted)", display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 }}>
-        <div><strong>Vanguard Stocks Dashboard</strong> v2.1 Mobile-First Edition</div>
-        <div>NSE Live Market Feeds • 6-Agent Consensus Engine • Zero Brokerage Paper Trading</div>
-        <div>Optimized for Android, iPhone, iPad, and Modern Web Browsers</div>
       </div>
     </div>
   );

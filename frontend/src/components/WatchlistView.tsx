@@ -234,7 +234,6 @@ function saveUserWatchlistsToStorage(userId: string, watchlists: WatchlistDefini
 export default function WatchlistView({
   stocks,
   userId,
-  userName,
   onSelectStock,
 }: WatchlistViewProps) {
   // Lookup map of all stocks by ticker
@@ -554,14 +553,6 @@ export default function WatchlistView({
     showToast(`Deleted watchlist "${listName}"`);
   };
 
-  // Signal color helper for recommendations
-  const getSignalColor = (rec?: string) => {
-    const upper = (rec || "").toUpperCase();
-    if (upper.includes("BUY")) return "var(--color-buy)";
-    if (upper.includes("SELL")) return "var(--color-sell)";
-    return "var(--color-hold)";
-  };
-
   return (
     <div
       data-testid="watchlist-view"
@@ -640,25 +631,8 @@ export default function WatchlistView({
                 <span className="animate-spin">⟳</span> Syncing...
               </span>
             )}
-            <span
-              style={{
-                fontSize: "11px",
-                fontWeight: "700",
-                padding: "3px 8px",
-                borderRadius: "12px",
-                background: "var(--bg-button-unselected)",
-                color: "var(--color-text-secondary)",
-                border: "1px solid var(--border-subtle)",
-              }}
-            >
-              User: <strong>{userName}</strong>
-            </span>
           </div>
         </div>
-
-        <p style={{ fontSize: "12px", color: "var(--color-text-muted)", margin: 0, lineHeight: 1.4 }}>
-          Track live NSE quotes, sector breakdowns, AI consensus ratings, and execute paper trades or futures with one tap.
-        </p>
 
         {/* ------------------------------------------------------------- */}
         {/* 2. WATCHLIST TABS (NIFTY 50, Watchlist 1, Custom Lists, + New) */}
@@ -1270,18 +1244,6 @@ export default function WatchlistView({
                               >
                                 NSE
                               </span>
-                              <span
-                                style={{
-                                  fontSize: "10px",
-                                  fontWeight: "700",
-                                  color: getSignalColor(stock.recommendation),
-                                  background: "rgba(0, 0, 0, 0.02)",
-                                  padding: "1px 6px",
-                                  borderRadius: "4px",
-                                }}
-                              >
-                                {stock.recommendation || "HOLD"} ({stock.master_score}/100)
-                              </span>
                             </div>
 
                             {companyName && (
@@ -1341,22 +1303,22 @@ export default function WatchlistView({
                           }}
                         >
                           <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                            {/* Stock Selection / Research Button */}
+                            {/* Stock Selection / Details Button */}
                             <button
                               type="button"
                               onClick={() => onSelectStock(stock.ticker)}
                               style={{
-                                padding: "4px 8px",
+                                padding: "4px 10px",
                                 borderRadius: "6px",
-                                background: "transparent",
+                                background: "var(--bg-main)",
                                 border: "1px solid var(--border-subtle)",
-                                color: "var(--accent-ml)",
+                                color: "var(--color-text-secondary)",
                                 fontSize: "11px",
                                 fontWeight: "700",
                                 cursor: "pointer",
                               }}
                             >
-                              🔬 Research
+                              Details
                             </button>
 
                             {/* Paper Trading Buy Button */}
@@ -1376,11 +1338,11 @@ export default function WatchlistView({
                                 color: "var(--color-buy)",
                                 border: "1px solid var(--color-buy)",
                                 fontSize: "11px",
-                                fontWeight: "800",
+                                fontWeight: "700",
                                 cursor: "pointer",
                               }}
                             >
-                              + BUY
+                              Buy
                             </button>
 
                             {/* Futures Trading Button */}
@@ -1400,11 +1362,11 @@ export default function WatchlistView({
                                 color: "var(--accent-ml)",
                                 border: "1px solid rgba(79, 70, 229, 0.35)",
                                 fontSize: "11px",
-                                fontWeight: "800",
+                                fontWeight: "700",
                                 cursor: "pointer",
                               }}
                             >
-                              ⚡ Futures
+                              Futures
                             </button>
                           </div>
 

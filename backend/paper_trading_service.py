@@ -38,26 +38,35 @@ IST = ZoneInfo("Asia/Kolkata")
 
 AVAILABLE_USERS = [
     {"id": "usr_karthik", "name": "Karthik"},
+    {"id": "usr_harsha", "name": "Ravindra"},
+    {"id": "usr_pooja", "name": "Pradeep"},
+    {"id": "usr_sai", "name": "Srikanth"},
+    {"id": "usr_divya", "name": "Ramanujan"},
     {"id": "usr_rahul", "name": "Rahul"},
     {"id": "usr_priya", "name": "Priya"},
     {"id": "usr_arun", "name": "Arun"},
     {"id": "usr_sneha", "name": "Sneha"},
     {"id": "usr_vamsi", "name": "Vamsi"},
-    {"id": "usr_harsha", "name": "Harsha"},
-    {"id": "usr_pooja", "name": "Pooja"},
-    {"id": "usr_sai", "name": "Sai"},
-    {"id": "usr_divya", "name": "Divya"},
 ]
 
 USER_NAME_MAP = {u["id"]: u["name"] for u in AVAILABLE_USERS}
-USER_NAME_MAP["usr_ravindra"] = "Rahul"
+USER_NAME_MAP["usr_ravindra"] = "Ravindra"
+USER_NAME_MAP["usr_pradeep"] = "Pradeep"
+USER_NAME_MAP["usr_srikanth"] = "Srikanth"
+USER_NAME_MAP["usr_ramanujan"] = "Ramanujan"
 
 
 def normalize_user_id(user_id: str) -> str:
     """Normalizes and maps user IDs (including backward compatibility)."""
     uid = (user_id or "usr_karthik").strip()
     if uid == "usr_ravindra":
-        return "usr_rahul"
+        return "usr_harsha"
+    if uid == "usr_pradeep":
+        return "usr_pooja"
+    if uid == "usr_srikanth":
+        return "usr_sai"
+    if uid == "usr_ramanujan":
+        return "usr_divya"
     return uid
 
 

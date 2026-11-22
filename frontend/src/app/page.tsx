@@ -1,18 +1,21 @@
 "use client";
 
 import React, { useEffect, useState, useRef } from "react";
-import { 
-  fetchMarketStatus, 
-  fetchStocks, 
-  fetchStockDetail, 
+import {
+  fetchMarketStatus,
+  fetchStocks,
+  fetchStockDetail,
   fetchStockChart,
-  injectNews,
-  StockOverview, 
-  MarketStatus, 
-  StockDetail, 
+  fetchPaperAccount,
+  StockOverview,
+  MarketStatus,
+  StockDetail,
   ChartDataPoint,
-  WS_BASE,
-  getWsBase
+  PaperAccount,
+  TradingUser,
+  PAPER_TRADING_USERS,
+  getActiveTradingUser,
+  getWsBase,
 } from "../utils/api";
 
 import DashboardHeader from "../components/DashboardHeader";
@@ -30,7 +33,15 @@ import FuturesTradeModal from "../components/FuturesTradeModal";
 import MobileBottomNav, { MobileTab } from "../components/MobileBottomNav";
 import UserProfileView from "../components/UserProfileView";
 import WatchlistView from "../components/WatchlistView";
-import { fetchPaperAccount, PaperAccount, TradingUser, PAPER_TRADING_USERS, getActiveTradingUser } from "../utils/api";
+
+type ExploreSubView =
+  | "opportunities"
+  | "shortterm"
+  | "multibagger"
+  | "scanners"
+  | "research"
+  | "heatmap"
+  | "stream";
 
 export default function Home() {
   const [stocks, setStocks] = useState<StockOverview[]>([]);
@@ -41,20 +52,11 @@ export default function Home() {
   const [chartData, setChartData] = useState<ChartDataPoint[]>([]);
   const [chartInterval, setChartInterval] = useState("1d");
 
-  // Desktop active tab
-  const [activeTab, setActiveTab] = useState<
-    "opportunities" | "shortterm" | "multibagger" | "papertrading" | "research" | "heatmap" | "stream" | "scanners" | "profile" | "watchlist"
-  >("opportunities");
-
-  // Mobile bottom navigation tab state
-  const [mobileTab, setMobileTab] = useState<MobileTab>("opportunities");
-
-  // Mobile sub-pill filters
-  const [mobileOppSubTab, setMobileOppSubTab] = useState<"futures" | "shortterm" | "multibagger" | "scanners">("futures");
-  const [mobileResearchSubTab, setMobileResearchSubTab] = useState<"deepdive" | "heatmap" | "stream">("deepdive");
+  // Unified 5-tab navigation (100% consistent across desktop and mobile)
+  const [navTab, setNavTab] = useState<MobileTab>("explore");
+  const [exploreView, setExploreView] = useState<ExploreSubView>("opportunities");
 
   // Global Paper Trading Modal states (Equity + Futures)
-  // Initialize with static default for deterministic SSR hydration, then sync localStorage user on mount
   const [activePaperUser, setActivePaperUser] = useState<TradingUser>(PAPER_TRADING_USERS[0]);
   const [userHydrated, setUserHydrated] = useState(false);
   const [globalTradeModalOpen, setGlobalTradeModalOpen] = useState(false);
@@ -70,18 +72,18 @@ export default function Home() {
   const [terminalLogs, setTerminalLogs] = useState<string[]>([]);
   const wsRef = useRef<WebSocket | null>(null);
 
-  // Initial load
+  // Initial & periodic live market load
   const loadMarketAndStocks = async () => {
     try {
       const statusRes = await fetchMarketStatus();
       setMarketStatus(statusRes);
       setMarketError(null);
-      
+
       const stocksRes = await fetchStocks();
       setStocks(stocksRes);
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error("Error fetching initial load:", e);
-      setMarketError(e?.message || "Failed to load live market feed.");
+      setMarketError(e instanceof Error ? e.message : "Failed to load live market feed.");
     }
   };
 
@@ -97,7 +99,7 @@ export default function Home() {
     try {
       const detailRes = await fetchStockDetail(ticker);
       setDetail(detailRes);
-      
+
       const chartRes = await fetchStockChart(ticker, chartInterval);
       setChartData(chartRes);
     } catch (e) {
@@ -107,6 +109,7 @@ export default function Home() {
 
   useEffect(() => {
     loadTickerDetails(selectedTicker);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTicker, chartInterval]);
 
   // Connect to WebSocket streaming
@@ -125,16 +128,22 @@ export default function Home() {
         try {
           const data = JSON.parse(event.data);
           if (data.ticker === selectedTicker) {
-            setStocks((prev) => 
-              prev.map((s) => 
-                s.ticker === data.ticker 
-                  ? { ...s, price: data.price || data.simulated_price, change_pct: data.pct_change !== undefined ? data.pct_change : s.change_pct } 
+            setStocks((prev) =>
+              prev.map((s) =>
+                s.ticker === data.ticker
+                  ? {
+                      ...s,
+                      price: data.price || data.simulated_price,
+                      change_pct: data.pct_change !== undefined ? data.pct_change : s.change_pct,
+                    }
                   : s
               )
             );
 
             if (detail && detail.ticker === data.ticker) {
-              setDetail((prev) => prev ? { ...prev, master_score: data.master_score, recommendation: data.recommendation } : null);
+              setDetail((prev) =>
+                prev ? { ...prev, master_score: data.master_score, recommendation: data.recommendation } : null
+              );
             }
 
             setTerminalLogs((prev) => {
@@ -157,6 +166,7 @@ export default function Home() {
     return () => {
       if (ws) ws.close();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTicker]);
 
   // Handle stock select
@@ -168,12 +178,11 @@ export default function Home() {
     }
   };
 
-  // Switch to research view and select stock
+  // Switch to stock research view and select stock
   const handleInspectStockInResearch = (ticker: string) => {
     handleSelectStock(ticker);
-    setActiveTab("research");
-    setMobileTab("research");
-    setMobileResearchSubTab("deepdive");
+    setNavTab("explore");
+    setExploreView("research");
   };
 
   useEffect(() => {
@@ -195,26 +204,32 @@ export default function Home() {
     };
   }, [userHydrated, activePaperUser.id]);
 
+  // Refresh both market quotes and paper account
+  const handleRefreshAll = () => {
+    loadMarketAndStocks();
+    fetchPaperAccount(activePaperUser.id)
+      .then(setPaperAccount)
+      .catch(console.error);
+  };
+
   useEffect(() => {
-    const handler = (e: any) => {
+    const handler = (e: CustomEvent<string>) => {
       if (e.detail) {
         handleInspectStockInResearch(e.detail);
       }
     };
-    window.addEventListener("select-stock", handler);
+    window.addEventListener("select-stock", handler as EventListener);
 
-    // Listen for paper trading triggers from any stock card or table
-    const tradeHandler = (e: any) => {
+    const tradeHandler = (e: CustomEvent<{ ticker?: string; type?: "BUY" | "SELL" }>) => {
       if (e.detail?.ticker) {
         setModalTradeTicker(e.detail.ticker);
         setModalTradeType(e.detail.type || "BUY");
         setGlobalTradeModalOpen(true);
       }
     };
-    window.addEventListener("open-paper-trade", tradeHandler);
+    window.addEventListener("open-paper-trade", tradeHandler as EventListener);
 
-    // Listen for Futures paper trading triggers from any stock card, table, or research view
-    const futuresTradeHandler = (e: any) => {
+    const futuresTradeHandler = (e: CustomEvent<{ ticker?: string; side?: string; lots?: number }>) => {
       if (e.detail?.ticker) {
         setModalFuturesTicker(e.detail.ticker);
         setModalFuturesSide(e.detail.side === "SELL" ? "SELL" : "BUY");
@@ -222,161 +237,128 @@ export default function Home() {
         setGlobalFuturesModalOpen(true);
       }
     };
-    window.addEventListener("open-futures-trade", futuresTradeHandler);
+    window.addEventListener("open-futures-trade", futuresTradeHandler as EventListener);
 
-    // Listen for user switches across the dashboard
-    const userChangeHandler = (e: any) => {
+    const userChangeHandler = (e: CustomEvent<TradingUser>) => {
       if (e.detail) {
         setActivePaperUser(e.detail);
       }
     };
-    window.addEventListener("paper-user-changed", userChangeHandler);
+    window.addEventListener("paper-user-changed", userChangeHandler as EventListener);
 
-    // Listen for paper trading order execution across the dashboard
-    const accountUpdateHandler = (e: any) => {
+    const accountUpdateHandler = (e: CustomEvent<{ account?: PaperAccount }>) => {
       if (e.detail?.account) {
         setPaperAccount(e.detail.account);
       }
     };
-    window.addEventListener("paper-account-updated", accountUpdateHandler);
+    window.addEventListener("paper-account-updated", accountUpdateHandler as EventListener);
 
     return () => {
-      window.removeEventListener("select-stock", handler);
-      window.removeEventListener("open-paper-trade", tradeHandler);
-      window.removeEventListener("open-futures-trade", futuresTradeHandler);
-      window.removeEventListener("paper-user-changed", userChangeHandler);
-      window.removeEventListener("paper-account-updated", accountUpdateHandler);
+      window.removeEventListener("select-stock", handler as EventListener);
+      window.removeEventListener("open-paper-trade", tradeHandler as EventListener);
+      window.removeEventListener("open-futures-trade", futuresTradeHandler as EventListener);
+      window.removeEventListener("paper-user-changed", userChangeHandler as EventListener);
+      window.removeEventListener("paper-account-updated", accountUpdateHandler as EventListener);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Map mobile tab change to active views
-  const handleMobileTabChange = (tab: MobileTab) => {
-    setMobileTab(tab);
-    if (tab === "opportunities") {
-      setActiveTab(
-        mobileOppSubTab === "futures" ? "opportunities" :
-        mobileOppSubTab === "shortterm" ? "shortterm" :
-        mobileOppSubTab === "multibagger" ? "multibagger" : "scanners"
-      );
-    } else if (tab === "watchlist") {
-      setActiveTab("watchlist");
-    } else if (tab === "papertrading") {
-      setActiveTab("papertrading");
-    } else if (tab === "research") {
-      setActiveTab(
-        mobileResearchSubTab === "deepdive" ? "research" :
-        mobileResearchSubTab === "heatmap" ? "heatmap" : "stream"
-      );
-    } else if (tab === "profile") {
-      setActiveTab("profile");
-    }
-  };
-
-  const isExploreSection =
-    activeTab === "opportunities" ||
-    activeTab === "shortterm" ||
-    activeTab === "multibagger" ||
-    activeTab === "scanners";
-  const isResearchSection =
-    activeTab === "research" || activeTab === "heatmap" || activeTab === "stream";
   const totalActivePositions =
     (paperAccount?.holdings.length ?? 0) + (paperAccount?.futures_positions?.length ?? 0);
 
+  const desktopNavItems: { id: MobileTab; label: string; badge?: number }[] = [
+    { id: "explore", label: "Explore" },
+    { id: "watchlist", label: "Watchlist" },
+    { id: "trade", label: "Trade" },
+    { id: "portfolio", label: "Portfolio", badge: totalActivePositions > 0 ? totalActivePositions : undefined },
+    { id: "account", label: "Account" },
+  ];
+
+  const exploreSubItems: { id: ExploreSubView; label: string }[] = [
+    { id: "opportunities", label: "Opportunities" },
+    { id: "shortterm", label: "Short-Term" },
+    { id: "multibagger", label: "Multi-Baggers" },
+    { id: "scanners", label: "Scanners" },
+    { id: "research", label: "Stock Details" },
+    { id: "heatmap", label: "Heatmap" },
+    { id: "stream", label: "Live Console" },
+  ];
+
   return (
     <div className="page-main-container">
-      {/* Top Header */}
-      <DashboardHeader 
-        status={marketStatus} 
-        onRefresh={loadMarketAndStocks} 
-        error={marketError} 
-        onOpenProfile={() => {
-          setActiveTab("profile");
-          setMobileTab("profile");
-        }}
+      {/* 1. Simplified Dashboard Header (NIFTY 50, BANK NIFTY, Portfolio Value, Available Cash, Total P&L) */}
+      <DashboardHeader
+        status={marketStatus}
+        account={paperAccount}
+        onRefresh={handleRefreshAll}
+        error={marketError}
         activeUserName={activePaperUser.name}
       />
 
-      {/* Desktop Tab Switcher (100% Parity with 5 Mobile Navigation Tabs >= 768px) */}
-      <div className="desktop-tab-container tab-container" role="tablist" aria-label="Desktop Navigation">
-        {[
-          { id: "opportunities" as MobileTab, label: "⚡ Explore", active: isExploreSection },
-          { id: "watchlist" as MobileTab, label: "🔖 Watchlist", active: activeTab === "watchlist" },
-          {
-            id: "papertrading" as MobileTab,
-            label: "📈 Paper Trade",
-            active: activeTab === "papertrading",
-            badge: totalActivePositions > 0 ? totalActivePositions : undefined,
-          },
-          { id: "research" as MobileTab, label: "🔬 AI Research", active: isResearchSection },
-          { id: "profile" as MobileTab, label: `👤 ${activePaperUser.name}`, active: activeTab === "profile" },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            role="tab"
-            aria-selected={tab.active}
-            onClick={() => handleMobileTabChange(tab.id)}
-            style={{
-              fontSize: "12.5px",
-              padding: "7px 14px",
-              border: "1px solid " + (tab.active ? "var(--accent-ml)" : "var(--border-subtle)"),
-              borderRadius: "8px",
-              background: tab.active ? "var(--accent-ml)" : "var(--bg-card)",
-              color: tab.active ? "#ffffff" : "var(--color-text-secondary)",
-              fontWeight: "700",
-              cursor: "pointer",
-              transition: "all 0.15s ease",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "6px",
-              boxShadow: tab.active ? "0 4px 12px rgba(79, 70, 229, 0.25)" : "none"
-            }}
-          >
-            <span>{tab.label}</span>
-            {tab.badge !== undefined && (
-              <span
-                style={{
-                  background: tab.active ? "rgba(255,255,255,0.22)" : "var(--color-buy)",
-                  color: "#ffffff",
-                  fontSize: "10px",
-                  fontWeight: "800",
-                  padding: "1px 6px",
-                  borderRadius: "10px",
-                }}
-              >
-                {tab.badge}
-              </span>
-            )}
-          </button>
-        ))}
+      {/* 2. Desktop Navigation (Consistent 5 items: Explore, Watchlist, Trade, Portfolio, Account) */}
+      <div className="desktop-tab-container tab-container" role="tablist" aria-label="Primary Navigation">
+        {desktopNavItems.map((tab) => {
+          const isActive = navTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setNavTab(tab.id)}
+              style={{
+                fontSize: "13px",
+                padding: "8px 16px",
+                border: `1px solid ${isActive ? "var(--accent-ml)" : "var(--border-subtle)"}`,
+                borderRadius: "8px",
+                background: isActive ? "var(--accent-ml)" : "var(--bg-card)",
+                color: isActive ? "#ffffff" : "var(--color-text-secondary)",
+                fontWeight: "700",
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+              }}
+            >
+              <span>{tab.label}</span>
+              {tab.badge !== undefined && (
+                <span
+                  style={{
+                    background: isActive ? "rgba(255,255,255,0.22)" : "var(--color-buy)",
+                    color: "#ffffff",
+                    fontSize: "10px",
+                    fontWeight: "800",
+                    padding: "1px 6px",
+                    borderRadius: "10px",
+                  }}
+                >
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Desktop Sub-Tab Pills for Explore (>= 768px via CSS) */}
-      {isExploreSection && (
-        <div className="desktop-subtabs-bar" aria-label="Explore Sub-Navigation">
-          {[
-            { id: "futures", label: "⚡ Futures Income", target: "opportunities" },
-            { id: "shortterm", label: "⚡ Short-Term Alpha", target: "shortterm" },
-            { id: "multibagger", label: "🚀 Multi-Bagger Picks", target: "multibagger" },
-            { id: "scanners", label: "🔍 Income Scanners", target: "scanners" },
-          ].map((sub) => {
-            const isSubActive = activeTab === sub.target;
+      {/* 3. Unified Explore Sub-Navigation (No duplicate desktop/mobile bars) */}
+      {navTab === "explore" && (
+        <div className="unified-subtabs-bar hide-scrollbar" aria-label="Explore Views">
+          {exploreSubItems.map((sub) => {
+            const isSubActive = exploreView === sub.id;
             return (
               <button
                 key={sub.id}
-                onClick={() => {
-                  setMobileTab("opportunities");
-                  setMobileOppSubTab(sub.id as any);
-                  setActiveTab(sub.target as any);
-                }}
+                type="button"
+                onClick={() => setExploreView(sub.id)}
                 style={{
-                  padding: "5px 12px",
-                  borderRadius: "20px",
+                  padding: "6px 12px",
+                  borderRadius: "18px",
                   fontSize: "11.5px",
                   fontWeight: "700",
                   whiteSpace: "nowrap",
                   background: isSubActive ? "rgba(79, 70, 229, 0.12)" : "var(--bg-card)",
                   color: isSubActive ? "var(--accent-ml)" : "var(--color-text-secondary)",
-                  border: isSubActive ? "1px solid var(--accent-ml)" : "1px solid var(--border-subtle)",
+                  border: `1px solid ${isSubActive ? "var(--accent-ml)" : "var(--border-subtle)"}`,
                   cursor: "pointer",
                 }}
               >
@@ -387,159 +369,42 @@ export default function Home() {
         </div>
       )}
 
-      {/* Desktop Sub-Tab Pills for AI Research (>= 768px via CSS) */}
-      {isResearchSection && (
-        <div className="desktop-subtabs-bar" aria-label="AI Research Sub-Navigation">
-          {[
-            { id: "deepdive", label: "🔬 Deep Dive & Chart", target: "research" },
-            { id: "heatmap", label: "🔮 Probability Treemap", target: "heatmap" },
-            { id: "stream", label: "📡 Live Console", target: "stream" },
-          ].map((sub) => {
-            const isSubActive = activeTab === sub.target;
-            return (
-              <button
-                key={sub.id}
-                onClick={() => {
-                  setMobileTab("research");
-                  setMobileResearchSubTab(sub.id as any);
-                  setActiveTab(sub.target as any);
-                }}
-                style={{
-                  padding: "5px 12px",
-                  borderRadius: "20px",
-                  fontSize: "11.5px",
-                  fontWeight: "700",
-                  whiteSpace: "nowrap",
-                  background: isSubActive ? "rgba(79, 70, 229, 0.12)" : "var(--bg-card)",
-                  color: isSubActive ? "var(--accent-ml)" : "var(--color-text-secondary)",
-                  border: isSubActive ? "1px solid var(--accent-ml)" : "1px solid var(--border-subtle)",
-                  cursor: "pointer",
-                }}
-              >
-                {sub.label}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Mobile Sub-Tab Pills for Explore / Opportunities (< 768px only via CSS) */}
-      {mobileTab === "opportunities" && (
-        <div className="mobile-only-flex hide-scrollbar mobile-subtabs-bar">
-          {[
-            { id: "futures", label: "⚡ Futures Income", target: "opportunities" },
-            { id: "shortterm", label: "⚡ Short-Term Alpha", target: "shortterm" },
-            { id: "multibagger", label: "🚀 Multi-Baggers", target: "multibagger" },
-            { id: "scanners", label: "🔍 Income Scanners", target: "scanners" }
-          ].map((sub) => {
-            const isSubActive = activeTab === sub.target;
-            return (
-              <button
-                key={sub.id}
-                onClick={() => {
-                  setMobileTab("opportunities");
-                  setMobileOppSubTab(sub.id as any);
-                  setActiveTab(sub.target as any);
-                }}
-                style={{
-                  padding: "6px 12px",
-                  borderRadius: "20px",
-                  fontSize: "11px",
-                  fontWeight: "800",
-                  whiteSpace: "nowrap",
-                  background: isSubActive ? "var(--accent-ml)" : "var(--bg-card)",
-                  color: isSubActive ? "#ffffff" : "var(--color-text-secondary)",
-                  border: isSubActive ? "1px solid var(--accent-ml)" : "1px solid var(--border-subtle)",
-                  cursor: "pointer",
-                  boxShadow: isSubActive ? "0 2px 8px rgba(79, 70, 229, 0.25)" : "none"
-                }}
-              >
-                {sub.label}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Mobile Sub-Tab Pills for AI Research (< 768px only via CSS) */}
-      {mobileTab === "research" && (
-        <div className="mobile-only-flex hide-scrollbar mobile-subtabs-bar">
-          {[
-            { id: "deepdive", label: "🔬 Deep Dive & Chart", target: "research" },
-            { id: "heatmap", label: "🔮 Probability Treemap", target: "heatmap" },
-            { id: "stream", label: "📡 Live Console", target: "stream" }
-          ].map((sub) => {
-            const isSubActive = mobileResearchSubTab === sub.id;
-            return (
-              <button
-                key={sub.id}
-                onClick={() => {
-                  setMobileResearchSubTab(sub.id as any);
-                  setActiveTab(sub.target as any);
-                }}
-                style={{
-                  padding: "6px 12px",
-                  borderRadius: "20px",
-                  fontSize: "11px",
-                  fontWeight: "800",
-                  whiteSpace: "nowrap",
-                  background: isSubActive ? "var(--accent-ml)" : "var(--bg-card)",
-                  color: isSubActive ? "#ffffff" : "var(--color-text-secondary)",
-                  border: isSubActive ? "1px solid var(--accent-ml)" : "1px solid var(--border-subtle)",
-                  cursor: "pointer",
-                  boxShadow: isSubActive ? "0 2px 8px rgba(79, 70, 229, 0.25)" : "none"
-                }}
-              >
-                {sub.label}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* View 1: Opportunities / Home */}
-      {activeTab === "opportunities" && (
+      {/* VIEW: EXPLORE */}
+      {navTab === "explore" && exploreView === "opportunities" && (
         <div className="animate-fade-in">
-          <OpportunitiesDashboard 
-            onSelectStock={handleInspectStockInResearch} 
+          <OpportunitiesDashboard
+            onSelectStock={handleInspectStockInResearch}
             onNavigateToTab={(tab) => {
-              if (tab === "dashboard") {
-                setActiveTab("opportunities");
-                setMobileTab("opportunities");
-                setMobileOppSubTab("futures");
-              } else if (tab === "research") {
-                setActiveTab("research");
-                setMobileTab("research");
-                setMobileResearchSubTab("deepdive");
-              } else if (tab === "scanners") {
-                setActiveTab("scanners");
-                setMobileTab("opportunities");
-                setMobileOppSubTab("scanners");
-              } else if (tab === "stream") {
-                setActiveTab("stream");
-                setMobileTab("research");
-                setMobileResearchSubTab("stream");
-              }
-            }} 
+              if (tab === "dashboard") setExploreView("opportunities");
+              else if (tab === "research") setExploreView("research");
+              else if (tab === "scanners") setExploreView("scanners");
+              else if (tab === "stream") setExploreView("stream");
+            }}
           />
         </div>
       )}
 
-      {/* View 2: Short Term Picks */}
-      {activeTab === "shortterm" && (
+      {navTab === "explore" && exploreView === "shortterm" && (
         <div className="animate-fade-in">
           <ShortTermPicks onSelectStock={handleInspectStockInResearch} />
         </div>
       )}
 
-      {/* View 3: Research Workspace */}
-      {activeTab === "research" && (
+      {navTab === "explore" && exploreView === "multibagger" && (
+        <div className="animate-fade-in">
+          <MultiBaggerPicks onSelectStock={handleInspectStockInResearch} />
+        </div>
+      )}
+
+      {navTab === "explore" && exploreView === "scanners" && (
+        <div className="animate-fade-in">
+          <FuturesScanners />
+        </div>
+      )}
+
+      {navTab === "explore" && exploreView === "research" && (
         <div className="animate-fade-in research-layout-grid" style={{ alignItems: "start" }}>
-          <StockSelector 
-            stocks={stocks} 
-            selectedTicker={selectedTicker} 
-            onSelect={handleSelectStock} 
-          />
+          <StockSelector stocks={stocks} selectedTicker={selectedTicker} onSelect={handleSelectStock} />
           <FuturesResearch
             selectedTicker={selectedTicker}
             chartData={chartData}
@@ -549,80 +414,41 @@ export default function Home() {
         </div>
       )}
 
-      {/* View 4: Probability Heatmap */}
-      {activeTab === "heatmap" && (
+      {navTab === "explore" && exploreView === "heatmap" && (
         <div className="animate-fade-in">
-          <ProbabilityHeatmap 
-            stocks={stocks} 
+          <ProbabilityHeatmap
+            stocks={stocks}
             onSelectStock={handleInspectStockInResearch}
             onSwitchTab={(tab) => {
-              const target = tab === "terminal" ? "research" : tab;
-              setActiveTab(target as any);
-              if (target === "research") {
-                setMobileTab("research");
-                setMobileResearchSubTab("deepdive");
-              }
+              if (tab === "terminal" || tab === "research") setExploreView("research");
             }}
           />
         </div>
       )}
 
-      {/* View 5: Live Streaming Console */}
-      {activeTab === "stream" && (
-        <div className="glass-panel animate-fade-in" style={{ padding: "clamp(12px, 3.5vw, 18px)", display: "flex", flexDirection: "column", gap: "12px" }}>
-          <h3 style={{ fontSize: "clamp(13px, 3.5vw, 14px)", fontWeight: "800", color: "var(--color-text-primary)", borderBottom: "1px solid var(--border-subtle)", paddingBottom: "6px" }}>
-            📡 Real-Time Agent Logs & Consensus Stream (WebSocket Ticks)
+      {navTab === "explore" && exploreView === "stream" && (
+        <div
+          className="glass-panel animate-fade-in"
+          style={{ padding: "clamp(12px, 3vw, 18px)", display: "flex", flexDirection: "column", gap: "12px" }}
+        >
+          <h3
+            style={{
+              fontSize: "14px",
+              fontWeight: "800",
+              color: "var(--color-text-primary)",
+              borderBottom: "1px solid var(--border-subtle)",
+              paddingBottom: "6px",
+              margin: 0,
+            }}
+          >
+            Live Consensus Stream
           </h3>
           <AgentTerminal logs={terminalLogs} />
         </div>
       )}
 
-      {/* View 6: Futures Scanners */}
-      {activeTab === "scanners" && (
-        <div className="animate-fade-in">
-          <FuturesScanners />
-        </div>
-      )}
-
-      {/* View 7: Multi-Bagger Picks */}
-      {activeTab === "multibagger" && (
-        <div className="animate-fade-in">
-          <MultiBaggerPicks onSelectStock={handleInspectStockInResearch} />
-        </div>
-      )}
-
-      {/* View 8: Paper Trading */}
-      {activeTab === "papertrading" && (
-        <div className="animate-fade-in">
-          <PaperTradingDashboard 
-            stocks={stocks} 
-            initialAccount={paperAccount}
-            onAccountUpdated={setPaperAccount}
-            onSelectStock={handleInspectStockInResearch} 
-          />
-        </div>
-      )}
-
-      {/* View 9: Mobile Profile & 10 User Switcher */}
-      {activeTab === "profile" && (
-        <div className="animate-fade-in">
-          <UserProfileView
-            activeUser={activePaperUser}
-            account={paperAccount}
-            onUserChanged={(u) => setActivePaperUser(u)}
-            onAccountUpdated={(acc) => setPaperAccount(acc)}
-            onNavigateTab={(tab) => {
-              setActiveTab(tab as any);
-              if (tab === "papertrading") setMobileTab("papertrading");
-              else if (tab === "opportunities") setMobileTab("opportunities");
-              else if (tab === "research") setMobileTab("research");
-            }}
-          />
-        </div>
-      )}
-
-      {/* View 10: Mobile Watchlist */}
-      {activeTab === "watchlist" && (
+      {/* VIEW: WATCHLIST */}
+      {navTab === "watchlist" && (
         <div className="animate-fade-in">
           <WatchlistView
             key={activePaperUser.id}
@@ -634,7 +460,56 @@ export default function Home() {
         </div>
       )}
 
-      {/* Global Trade Execution Modal (Equity - Mobile Bottom-Sheet) */}
+      {/* VIEW: TRADE (Paper Trading Order Form) */}
+      {navTab === "trade" && (
+        <div className="animate-fade-in">
+          <PaperTradingDashboard
+            stocks={stocks}
+            initialAccount={paperAccount}
+            onAccountUpdated={setPaperAccount}
+            onSelectStock={handleInspectStockInResearch}
+            viewMode="trade"
+            onSwitchView={(mode) => setNavTab(mode === "portfolio" ? "portfolio" : "trade")}
+          />
+        </div>
+      )}
+
+      {/* VIEW: PORTFOLIO (Unified Open Positions + Order History) */}
+      {navTab === "portfolio" && (
+        <div className="animate-fade-in">
+          <PaperTradingDashboard
+            stocks={stocks}
+            initialAccount={paperAccount}
+            onAccountUpdated={setPaperAccount}
+            onSelectStock={handleInspectStockInResearch}
+            viewMode="portfolio"
+            onSwitchView={(mode) => setNavTab(mode === "trade" ? "trade" : "portfolio")}
+          />
+        </div>
+      )}
+
+      {/* VIEW: ACCOUNT (10 Trading Profiles Switcher & Account Reset) */}
+      {navTab === "account" && (
+        <div className="animate-fade-in">
+          <UserProfileView
+            activeUser={activePaperUser}
+            account={paperAccount}
+            onUserChanged={(u) => setActivePaperUser(u)}
+            onAccountUpdated={(acc) => setPaperAccount(acc)}
+            onNavigateTab={(tab) => {
+              if (tab === "portfolio" || tab === "papertrading") setNavTab("portfolio");
+              else if (tab === "trade") setNavTab("trade");
+              else if (tab === "watchlist") setNavTab("watchlist");
+              else if (tab === "research") {
+                setNavTab("explore");
+                setExploreView("research");
+              } else setNavTab("explore");
+            }}
+          />
+        </div>
+      )}
+
+      {/* Global Equity Trade Modal */}
       {(() => {
         const modalStock = stocks.find((s) => s.ticker === modalTradeTicker);
         const modalHolding = paperAccount?.holdings.find((h) => h.ticker === modalTradeTicker);
@@ -657,7 +532,7 @@ export default function Home() {
         );
       })()}
 
-      {/* Global Futures Trade Execution Modal (Mobile Bottom-Sheet) */}
+      {/* Global Futures Trade Modal */}
       <FuturesTradeModal
         isOpen={globalFuturesModalOpen}
         onClose={() => setGlobalFuturesModalOpen(false)}
@@ -671,12 +546,11 @@ export default function Home() {
         }}
       />
 
-      {/* Mobile Fixed Bottom Navigation Bar (Active on mobile screens < 768px) */}
+      {/* Mobile Fixed Bottom Navigation (Exact 5-item parity with Desktop) */}
       <MobileBottomNav
-        activeTab={mobileTab}
-        onChangeTab={handleMobileTabChange}
-        holdingsCount={totalActivePositions}
-        userName={activePaperUser.name}
+        activeTab={navTab}
+        onChangeTab={setNavTab}
+        positionsCount={totalActivePositions}
       />
     </div>
   );

@@ -977,15 +977,15 @@ export interface TradingUser {
 
 export const PAPER_TRADING_USERS: TradingUser[] = [
   { id: "usr_karthik", name: "Karthik" },
+  { id: "usr_harsha", name: "Ravindra" },
+  { id: "usr_pooja", name: "Pradeep" },
+  { id: "usr_sai", name: "Srikanth" },
+  { id: "usr_divya", name: "Ramanujan" },
   { id: "usr_rahul", name: "Rahul" },
   { id: "usr_priya", name: "Priya" },
   { id: "usr_arun", name: "Arun" },
   { id: "usr_sneha", name: "Sneha" },
   { id: "usr_vamsi", name: "Vamsi" },
-  { id: "usr_harsha", name: "Harsha" },
-  { id: "usr_pooja", name: "Pooja" },
-  { id: "usr_sai", name: "Sai" },
-  { id: "usr_divya", name: "Divya" },
 ];
 
 export const DEFAULT_PAPER_USER_ID = "usr_karthik";
@@ -994,7 +994,10 @@ export function getActiveTradingUser(): TradingUser {
   if (typeof window === "undefined") return PAPER_TRADING_USERS[0];
   try {
     let savedId = localStorage.getItem("vanguard_active_paper_user_id");
-    if (savedId === "usr_ravindra") savedId = "usr_rahul";
+    if (savedId === "usr_ravindra") savedId = "usr_harsha";
+    if (savedId === "usr_pradeep") savedId = "usr_pooja";
+    if (savedId === "usr_srikanth") savedId = "usr_sai";
+    if (savedId === "usr_ramanujan") savedId = "usr_divya";
     const found = PAPER_TRADING_USERS.find(u => u.id === savedId);
     if (found) return found;
     localStorage.setItem("vanguard_active_paper_user_id", DEFAULT_PAPER_USER_ID);
@@ -1005,7 +1008,11 @@ export function getActiveTradingUser(): TradingUser {
 }
 
 export function setActiveTradingUserId(userId: string): TradingUser {
-  const mappedId = userId === "usr_ravindra" ? "usr_rahul" : userId;
+  let mappedId = userId;
+  if (mappedId === "usr_ravindra") mappedId = "usr_harsha";
+  if (mappedId === "usr_pradeep") mappedId = "usr_pooja";
+  if (mappedId === "usr_srikanth") mappedId = "usr_sai";
+  if (mappedId === "usr_ramanujan") mappedId = "usr_divya";
   const found = PAPER_TRADING_USERS.find(u => u.id === mappedId) || PAPER_TRADING_USERS[0];
   if (typeof window !== "undefined") {
     try {
