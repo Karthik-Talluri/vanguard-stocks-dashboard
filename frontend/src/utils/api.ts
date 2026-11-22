@@ -981,11 +981,6 @@ export const PAPER_TRADING_USERS: TradingUser[] = [
   { id: "usr_pooja", name: "Pradeep" },
   { id: "usr_sai", name: "Srikanth" },
   { id: "usr_divya", name: "Ramanujan" },
-  { id: "usr_rahul", name: "Rahul" },
-  { id: "usr_priya", name: "Priya" },
-  { id: "usr_arun", name: "Arun" },
-  { id: "usr_sneha", name: "Sneha" },
-  { id: "usr_vamsi", name: "Vamsi" },
 ];
 
 export const DEFAULT_PAPER_USER_ID = "usr_karthik";

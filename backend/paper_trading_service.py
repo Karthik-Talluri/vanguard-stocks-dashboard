@@ -42,11 +42,6 @@ AVAILABLE_USERS = [
     {"id": "usr_pooja", "name": "Pradeep"},
     {"id": "usr_sai", "name": "Srikanth"},
     {"id": "usr_divya", "name": "Ramanujan"},
-    {"id": "usr_rahul", "name": "Rahul"},
-    {"id": "usr_priya", "name": "Priya"},
-    {"id": "usr_arun", "name": "Arun"},
-    {"id": "usr_sneha", "name": "Sneha"},
-    {"id": "usr_vamsi", "name": "Vamsi"},
 ]
 
 USER_NAME_MAP = {u["id"]: u["name"] for u in AVAILABLE_USERS}
@@ -231,7 +226,7 @@ def init_db():
             """)
             _ensure_column(cursor, "watchlist_meta", "last_mutation_at", "TEXT DEFAULT ''")
 
-            # Pre-seed default accounts for the 10 multi-user profiles
+            # Pre-seed default accounts for the 5 multi-user profiles
             now_iso = datetime.now(IST).isoformat()
             for u in AVAILABLE_USERS:
                 cursor.execute("SELECT user_id FROM accounts WHERE user_id = ?", (u["id"],))

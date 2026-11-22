@@ -1411,7 +1411,7 @@ class WatchlistSyncRequest(BaseModel):
 @app.get("/api/paper-trading/users")
 def get_paper_users(response: Response = None):
     """
-    Returns the list of 10 available multi-user profiles for paper trading.
+    Returns the list of 5 available multi-user profiles for paper trading.
     """
     if response:
         response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"

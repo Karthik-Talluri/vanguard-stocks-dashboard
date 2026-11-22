@@ -180,7 +180,7 @@ export default function UserProfileView({
       <div className="glass-panel" style={{ padding: "clamp(14px, 4vw, 18px)", display: "flex", flexDirection: "column", gap: "12px", minWidth: 0 }}>
         <div>
           <h3 style={{ fontSize: "15px", fontWeight: "800", color: "var(--color-text-primary)", margin: 0 }}>
-            👥 Select Trading User (10 Profiles)
+            👥 Select Trading User (5 Profiles)
           </h3>
           <p style={{ fontSize: "11px", color: "var(--color-text-secondary)", margin: "4px 0 0 0" }}>
             Tap any user to instantly switch to their independent ₹1,00,000 simulated account. No password or login required.
