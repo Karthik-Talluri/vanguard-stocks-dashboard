@@ -1583,7 +1583,7 @@ def get_paper_transactions(user_id: str = "usr_karthik", order_type: Optional[st
 @app.post("/api/paper-trading/reset")
 def reset_paper_account(req: PaperTradeResetRequest, response: Response = None):
     """
-    Resets the virtual trading account back to ₹1,00,000 cash and wipes active Equity & Futures positions.
+    Resets the virtual trading account back to ₹1,00,00,000 cash and wipes active Equity & Futures positions.
     """
     if response:
         response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
@@ -1594,7 +1594,7 @@ def reset_paper_account(req: PaperTradeResetRequest, response: Response = None):
     txs = get_transactions(req.user_id, limit=100)
     return {
         "success": True,
-        "message": "Virtual trading account successfully reset to initial ₹1,00,000 capital.",
+        "message": "Virtual trading account successfully reset to initial ₹1,00,00,000 capital.",
         "account": account,
         "transactions": txs,
     }

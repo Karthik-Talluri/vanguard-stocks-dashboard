@@ -1030,7 +1030,18 @@ export function getLocalPaperAccount(userId: string): PaperAccount | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = localStorage.getItem(`${STORAGE_PREFIX}acc_${userId}`);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const acc = JSON.parse(raw);
+      if (acc && typeof acc === "object") {
+        if (!acc.initial_capital || acc.initial_capital < 5000000) {
+          const diff = 10000000.0 - (acc.initial_capital || 100000.0);
+          acc.initial_capital = 10000000.0;
+          acc.available_cash = Number(((acc.available_cash || 0) + diff).toFixed(2));
+          acc.total_portfolio_value = Number(((acc.total_portfolio_value || 0) + diff).toFixed(2));
+        }
+      }
+      return acc;
+    }
   } catch (e) {
     console.error("Failed to read local paper account:", e);
   }

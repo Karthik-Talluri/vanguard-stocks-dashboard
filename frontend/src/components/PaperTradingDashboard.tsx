@@ -267,7 +267,7 @@ export default function PaperTradingDashboard({
   // Execute Buy Stock
   const handleExecuteBuyStock = async () => {
     if (!selectedStock || stockSubmitting) return;
-    const cash = account?.available_cash ?? 100000;
+    const cash = account?.available_cash ?? 10000000;
     const totalVal = stockQuantity * selectedStock.price;
 
     if (stockQuantity <= 0) {
@@ -304,7 +304,7 @@ export default function PaperTradingDashboard({
   // Execute Buy Futures
   const handleExecuteBuyFutures = async () => {
     if (!selectedFuturesContract || futuresSubmitting) return;
-    const cash = account?.available_cash ?? 100000;
+    const cash = account?.available_cash ?? 10000000;
     const price = selectedFuturesContract.futures_price || selectedFuturesContract.spot_price;
     const lotSize = selectedFuturesContract.lot_size || 1;
     const totalQty = futuresLots * lotSize;
@@ -408,7 +408,7 @@ export default function PaperTradingDashboard({
   const futuresPositions = account?.futures_positions || [];
   const equityHoldings = account?.holdings || [];
   const totalPositionsCount = futuresPositions.length + equityHoldings.length;
-  const availableCash = account?.available_cash ?? 100000;
+  const availableCash = account?.available_cash ?? 10000000;
   const totalUnrealizedPnl = account?.unrealized_pnl ?? 0;
   const isProfit = totalUnrealizedPnl >= 0;
 

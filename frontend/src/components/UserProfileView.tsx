@@ -46,7 +46,7 @@ export default function UserProfileView({
     try {
       const res = await resetPaperAccount(activeUser.id);
       onAccountUpdated(res.account);
-      setResetMessage(`Successfully reset ${activeUser.name}'s portfolio back to ₹1,00,000.00 virtual cash!`);
+      setResetMessage(`Successfully reset ${activeUser.name}'s portfolio back to ₹1,00,00,000.00 virtual cash!`);
       setConfirmReset(false);
     } catch (err: any) {
       setResetMessage(`Failed to reset: ${err?.message || "Unknown error"}`);
@@ -136,7 +136,7 @@ export default function UserProfileView({
               Portfolio Value
             </div>
             <div style={{ fontSize: "clamp(14px, 4.2vw, 18px)", fontWeight: "900", color: "var(--color-text-primary)", marginTop: "2px", overflowWrap: "anywhere" }}>
-              ₹{(account?.total_portfolio_value ?? 100000).toLocaleString("en-IN", { maximumFractionDigits: 1 })}
+              ₹{(account?.total_portfolio_value ?? 10000000).toLocaleString("en-IN", { maximumFractionDigits: 1 })}
             </div>
             <div style={{ fontSize: "10px", fontWeight: "700", color: isProfit ? "var(--color-buy)" : "var(--color-sell)", marginTop: "1px", overflowWrap: "anywhere" }}>
               {isProfit ? "▲ +" : "▼ "}₹{Math.abs(account?.total_pnl ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 1 })} ({account?.total_pnl_pct.toFixed(2)}%)
@@ -148,7 +148,7 @@ export default function UserProfileView({
               Available Cash
             </div>
             <div style={{ fontSize: "clamp(14px, 4.2vw, 18px)", fontWeight: "900", color: "#38bdf8", marginTop: "2px", overflowWrap: "anywhere" }}>
-              ₹{(account?.available_cash ?? 100000).toLocaleString("en-IN", { maximumFractionDigits: 1 })}
+              ₹{(account?.available_cash ?? 10000000).toLocaleString("en-IN", { maximumFractionDigits: 1 })}
             </div>
             <div style={{ fontSize: "10px", color: "var(--color-text-muted)", marginTop: "1px" }}>
               {account?.holdings.length ?? 0} eq • {account?.futures_positions?.length ?? 0} fut active
@@ -183,7 +183,7 @@ export default function UserProfileView({
             👥 Select Trading User (5 Profiles)
           </h3>
           <p style={{ fontSize: "11px", color: "var(--color-text-secondary)", margin: "4px 0 0 0" }}>
-            Tap any user to instantly switch to their independent ₹1,00,000 simulated account. No password or login required.
+            Tap any user to instantly switch to their independent ₹1,00,00,000 simulated account. No password or login required.
           </p>
         </div>
 
@@ -276,7 +276,7 @@ export default function UserProfileView({
             }}
           >
             <div style={{ fontSize: "12px", color: "var(--color-text-primary)", fontWeight: "600" }}>
-              Are you sure you want to reset <strong>{activeUser.name}</strong>&apos;s virtual account? This restores available cash to ₹1,00,000.00 and clears their simulated Equity holdings and Futures positions. Other users will not be affected.
+              Are you sure you want to reset <strong>{activeUser.name}</strong>&apos;s virtual account? This restores available cash to ₹1,00,00,000.00 and clears their simulated Equity holdings and Futures positions. Other users will not be affected.
             </div>
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
               <button
@@ -336,7 +336,7 @@ export default function UserProfileView({
             }}
           >
             <span>🔄</span>
-            <span>Reset {activeUser.name}&apos;s Funds to ₹1,00,000</span>
+            <span>Reset {activeUser.name}&apos;s Funds to ₹1,00,00,000</span>
           </button>
         )}
       </div>

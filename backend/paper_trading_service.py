@@ -1,6 +1,6 @@
 """
 Paper Trading Service for Vanguard Stocks Dashboard
-Simulates real-world Equity & NSE Futures market execution with virtual capital (₹1,00,000 initial).
+Simulates real-world Equity & NSE Futures market execution with virtual capital (₹1,00,00,000 initial).
 Persistent storage using SQLite with atomic transactions and fallback to /tmp.
 Strictly simulation only - no connection to real financial brokers.
 """
@@ -31,7 +31,7 @@ try:
 except Exception:
     STOCKS_METADATA = {}
 
-INITIAL_VIRTUAL_CAPITAL = 100000.0  # ₹1 Lakh
+INITIAL_VIRTUAL_CAPITAL = 10000000.0  # ₹1 Crore (1,00,00,000.0)
 DEFAULT_WATCHLIST_TICKERS = ["RELIANCE", "TCS", "HDFCBANK", "INFYS", "TATAMOTORS"]
 _DB_LOCK = threading.Lock()
 IST = ZoneInfo("Asia/Kolkata")
@@ -226,6 +226,14 @@ def init_db():
             """)
             _ensure_column(cursor, "watchlist_meta", "last_mutation_at", "TEXT DEFAULT ''")
 
+            # Schema migrations table
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version TEXT PRIMARY KEY,
+                    applied_at TEXT NOT NULL
+                )
+            """)
+
             # Pre-seed default accounts for the 5 multi-user profiles
             now_iso = datetime.now(IST).isoformat()
             for u in AVAILABLE_USERS:
@@ -235,6 +243,16 @@ def init_db():
                         "INSERT INTO accounts (user_id, cash, realized_pnl, created_at, updated_at, last_mutation_at) VALUES (?, ?, ?, ?, ?, '')",
                         (u["id"], INITIAL_VIRTUAL_CAPITAL, 0.0, now_iso, now_iso),
                     )
+
+            # Reconcile existing accounts from ₹1 Lakh to ₹1 Crore (₹1,00,00,000)
+            cursor.execute("SELECT 1 FROM schema_migrations WHERE version = 'v3_capital_1_crore'")
+            if not cursor.fetchone():
+                diff = INITIAL_VIRTUAL_CAPITAL - 100000.0  # 9,900,000.0
+                cursor.execute("UPDATE accounts SET cash = cash + ? WHERE cash < 5000000.0", (diff,))
+                cursor.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES ('v3_capital_1_crore', ?)",
+                    (now_iso,),
+                )
 
             conn.commit()
 
@@ -267,7 +285,7 @@ def _resolve_spot_price(ticker: str, live_quotes: Optional[Dict[str, Any]] = Non
 
 
 def get_or_create_account(conn: sqlite3.Connection, user_id: str) -> Dict[str, Any]:
-    """Ensures an account exists for user_id with initial ₹1,00,000 cash."""
+    """Ensures an account exists for user_id with initial ₹1,00,00,000 cash."""
     user_id = normalize_user_id(user_id)
     cursor = conn.cursor()
     cursor.execute(
@@ -321,6 +339,10 @@ def _reconcile_client_snapshot_in_tx(
     client_pending_futures = client_account.get("pending_futures_orders", []) or []
     client_closed_futures = client_account.get("closed_futures_positions", []) or []
     client_cash = float(client_account.get("available_cash", INITIAL_VIRTUAL_CAPITAL))
+    if client_cash < 5000000.0:
+        client_cash += (INITIAL_VIRTUAL_CAPITAL - 100000.0)
+        client_account["available_cash"] = client_cash
+        client_account["initial_capital"] = INITIAL_VIRTUAL_CAPITAL
     client_realized = float(client_account.get("realized_pnl", 0.0))
 
     cursor.execute("SELECT COUNT(*) as cnt FROM holdings WHERE user_id = ?", (user_id,))
@@ -1407,7 +1429,7 @@ def get_transactions(user_id: str, order_type: Optional[str] = None, limit: int 
 
 
 def reset_account(user_id: str) -> Dict[str, Any]:
-    """Resets user virtual account to ₹1,00,000 cash and wipes active Equity & Futures positions."""
+    """Resets user virtual account to ₹1,00,00,000 cash and wipes active Equity & Futures positions."""
     user_id = normalize_user_id(user_id)
 
     with _DB_LOCK:
@@ -1435,7 +1457,7 @@ def reset_account(user_id: str) -> Dict[str, Any]:
                 INSERT INTO transactions (
                     id, user_id, ticker, order_type, instrument_type, quantity, execution_price,
                     total_amount, realized_pnl, timestamp, formatted_time, status, notes
-                ) VALUES (?, ?, ?, ?, 'SYSTEM', 0, 0.0, ?, 0.0, ?, ?, 'EXECUTED', 'ACCOUNT_RESET_TO_1_LAKH')
+                ) VALUES (?, ?, ?, ?, 'SYSTEM', 0, 0.0, ?, 0.0, ?, ?, 'EXECUTED', 'ACCOUNT_RESET_TO_1_CRORE')
             """, (
                 f"RST-{uuid.uuid4().hex[:10].upper()}", user_id, "ACCOUNT_RESET", "RESET",
                 INITIAL_VIRTUAL_CAPITAL, mut_ts, mut_formatted,

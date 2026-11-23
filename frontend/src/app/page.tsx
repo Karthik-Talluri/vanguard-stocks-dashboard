@@ -522,7 +522,7 @@ export default function Home() {
             ticker={modalTradeTicker}
             initialOrderType={modalTradeType}
             currentPrice={modalPrice}
-            availableCash={paperAccount?.available_cash ?? 100000.0}
+            availableCash={paperAccount?.available_cash ?? 10000000.0}
             ownedQuantity={modalOwnedQty}
             userId={activePaperUser.id}
             onTradeExecuted={(updated) => {
@@ -539,7 +539,7 @@ export default function Home() {
         ticker={modalFuturesTicker}
         initialSide={modalFuturesSide}
         initialLots={modalFuturesLots}
-        availableCash={paperAccount?.available_cash ?? 100000.0}
+        availableCash={paperAccount?.available_cash ?? 10000000.0}
         userId={activePaperUser.id}
         onTradeExecuted={(updated) => {
           setPaperAccount(updated);

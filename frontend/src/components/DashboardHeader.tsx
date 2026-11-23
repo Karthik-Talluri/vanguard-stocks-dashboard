@@ -35,8 +35,8 @@ export default function DashboardHeader({
   const niftyIsPositive = (status?.nifty_change ?? 0) >= 0;
   const bankNiftyIsPositive = (status?.bank_nifty_change ?? 0) >= 0;
 
-  const portfolioValue = account?.total_portfolio_value ?? 100000;
-  const availableCash = account?.available_cash ?? 100000;
+  const portfolioValue = account?.total_portfolio_value ?? 10000000;
+  const availableCash = account?.available_cash ?? 10000000;
   const totalPnl = account?.total_pnl ?? 0;
   const totalPnlPct = account?.total_pnl_pct ?? 0;
   const pnlIsPositive = totalPnl >= 0;
