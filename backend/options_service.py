@@ -12,11 +12,13 @@ import json
 import time
 import threading
 import urllib.request
+import urllib.parse
+import urllib.error
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from typing import Dict, Any, List, Optional
 
-from market_service import get_all_live_stocks, NSE_STOCK_TICKERS
+from market_service import get_all_live_stocks, NSE_STOCK_TICKERS, get_market_hours_status
 from futures_contracts import get_contract_spec, get_futures_config, NSE_DISPLAY_SYMBOLS
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -26,7 +28,11 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 _CACHE_LOCK = threading.Lock()
 _HV_CACHE: Dict[str, Optional[float]] = {}
 _SCAN_CACHE: Dict[str, Dict[str, Any]] = {}
+_CHAIN_CACHE: Dict[str, Dict[str, Any]] = {}
+_STALE_CHAIN_CACHE: Dict[str, Dict[str, Any]] = {}
 SCAN_CACHE_TTL_SECONDS = 180  # Minimize Vercel CPU & external calls
+CHAIN_CACHE_TTL_OPEN = 45
+CHAIN_CACHE_TTL_CLOSED = 300
 
 COMPANY_NAMES = {
     "ADANIENT": "Adani Enterprises Ltd.",
@@ -369,3 +375,242 @@ def get_short_straddle_opportunities(
         _SCAN_CACHE[cache_key] = {"cached_at": now_ts, "data": result}
 
     return result
+
+
+def _parse_groww_leg(leg_obj: Any) -> Optional[Dict[str, Any]]:
+    """Normalizes a CE or PE leg from Groww Trade API v1 option-chain response."""
+    if not isinstance(leg_obj, dict):
+        return None
+    ltp = leg_obj.get("ltp")
+    if ltp is None:
+        return None
+    greeks = leg_obj.get("greeks") if isinstance(leg_obj.get("greeks"), dict) else {}
+    return {
+        "trading_symbol": leg_obj.get("trading_symbol") or "",
+        "ltp": round(float(ltp), 2),
+        "open_interest": int(leg_obj.get("open_interest") or 0),
+        "volume": int(leg_obj.get("volume") or 0),
+        "iv": round(float(greeks["iv"]), 2) if greeks.get("iv") is not None else None,
+        "delta": round(float(greeks["delta"]), 4) if greeks.get("delta") is not None else None,
+        "gamma": round(float(greeks["gamma"]), 4) if greeks.get("gamma") is not None else None,
+        "theta": round(float(greeks["theta"]), 2) if greeks.get("theta") is not None else None,
+        "vega": round(float(greeks["vega"]), 2) if greeks.get("vega") is not None else None,
+    }
+
+
+def fetch_groww_option_chain(nse_symbol: str, expiry_date: str) -> Dict[str, Any]:
+    """
+    Calls the official Groww Trade API v1 option-chain endpoint:
+    GET https://api.groww.in/v1/option-chain/exchange/NSE/underlying/{underlying}?expiry_date={YYYY-MM-DD}
+    Credentials are read strictly from backend environment variable GROWW_ACCESS_TOKEN.
+    """
+    token = os.environ.get("GROWW_ACCESS_TOKEN", "").strip()
+    if not token:
+        return {
+            "ok": False,
+            "error_code": "MISSING_CREDENTIALS",
+            "error_message": (
+                "Groww Trade API credentials (GROWW_ACCESS_TOKEN) are not configured on the backend. "
+                "Add GROWW_ACCESS_TOKEN to your backend or Vercel environment variables to enable live CE/PE option premiums."
+            ),
+        }
+
+    url = (
+        f"https://api.groww.in/v1/option-chain/exchange/NSE/underlying/"
+        f"{urllib.parse.quote(nse_symbol)}?expiry_date={urllib.parse.quote(expiry_date)}"
+    )
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "Authorization": f"Bearer {token}",
+            "X-API-VERSION": "1.0",
+            "User-Agent": "VanguardStocksDashboard/1.0",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+            payload = raw.get("payload") if isinstance(raw, dict) and isinstance(raw.get("payload"), dict) else raw
+            strikes_raw = payload.get("strikes") if isinstance(payload, dict) else None
+            if not isinstance(strikes_raw, dict):
+                return {
+                    "ok": False,
+                    "error_code": "INVALID_PAYLOAD",
+                    "error_message": "Groww Trade API returned an unexpected option-chain structure.",
+                }
+
+            parsed_strikes: List[Dict[str, Any]] = []
+            for strike_key, row in strikes_raw.items():
+                if not isinstance(row, dict):
+                    continue
+                try:
+                    strike_val = float(strike_key)
+                except Exception:
+                    continue
+                parsed_strikes.append({
+                    "strike": strike_val,
+                    "ce": _parse_groww_leg(row.get("CE")),
+                    "pe": _parse_groww_leg(row.get("PE")),
+                })
+
+            parsed_strikes.sort(key=lambda x: x["strike"])
+            underlying_ltp = payload.get("underlying_ltp")
+            return {
+                "ok": True,
+                "underlying_ltp": float(underlying_ltp) if underlying_ltp is not None else None,
+                "strikes": parsed_strikes,
+            }
+    except urllib.error.HTTPError as he:
+        if he.code == 429:
+            msg = "Groww Trade API rate limit (HTTP 429) reached. Please retry in a few seconds."
+        elif he.code in (401, 403):
+            msg = f"Groww Trade API authentication failed (HTTP {he.code}). Check GROWW_ACCESS_TOKEN."
+        else:
+            msg = f"Groww Trade API returned HTTP {he.code} for {nse_symbol} ({expiry_date})."
+        return {"ok": False, "error_code": f"HTTP_{he.code}", "error_message": msg}
+    except Exception as ex:
+        return {
+            "ok": False,
+            "error_code": "NETWORK_ERROR",
+            "error_message": f"Failed to reach Groww Trade API: {ex}",
+        }
+
+
+def get_company_option_chain(
+    symbol: str,
+    expiry_date: Optional[str] = None,
+    force_refresh: bool = False,
+) -> Dict[str, Any]:
+    """
+    Retrieves real market option-chain data for a given NIFTY 50 F&O stock & expiry
+    via Groww Trade API v1, with TTL caching and stale-data retention on API failure.
+    """
+    req_sym = (symbol or "RELIANCE").upper().strip()
+    reverse_display = {v.upper(): k for k, v in NSE_DISPLAY_SYMBOLS.items()}
+    ticker = reverse_display.get(req_sym, req_sym)
+    display_sym = NSE_DISPLAY_SYMBOLS.get(ticker, ticker)
+
+    cfg = get_futures_config()
+    lot_size = int(cfg.get("lot_sizes", {}).get(ticker, 0))
+    live_stocks = get_all_live_stocks()
+    stock_map = live_stocks.get("quotes", {}) if isinstance(live_stocks, dict) and "quotes" in live_stocks else {}
+    s_info = stock_map.get(ticker, {})
+    spot_price = float(s_info.get("price") or 0.0)
+
+    market_hours = get_market_hours_status()
+    is_market_open = bool(market_hours.get("is_market_open", False))
+    ttl = CHAIN_CACHE_TTL_OPEN if is_market_open else CHAIN_CACHE_TTL_CLOSED
+
+    spec = get_contract_spec(ticker, spot_price if spot_price > 0 else 1000.0)
+    available_expiries = spec.get("available_expiries", [])
+    selected_exp = next(
+        (e for e in available_expiries if expiry_date and e["expiry_date"] == expiry_date),
+        available_expiries[0] if available_expiries else None,
+    )
+    target_expiry_date = selected_exp["expiry_date"] if selected_exp else (expiry_date or "")
+    target_expiry_fmt = selected_exp["expiry_formatted"] if selected_exp else target_expiry_date
+
+    cache_key = f"{display_sym}:{target_expiry_date}"
+    now_ts = time.time()
+
+    if not force_refresh:
+        with _CACHE_LOCK:
+            cached = _CHAIN_CACHE.get(cache_key)
+            if cached and (now_ts - cached["cached_at"]) < ttl:
+                return cached["data"]
+
+    now_ist = datetime.now(IST)
+    now_fmt = now_ist.strftime("%d %b %Y, %I:%M:%S %p IST")
+
+    if lot_size <= 0:
+        return {
+            "symbol": display_sym,
+            "ticker": ticker,
+            "company_name": COMPANY_NAMES.get(ticker, display_sym),
+            "lot_size": 0,
+            "spot_price": round(spot_price, 2),
+            "expiry_date": target_expiry_date,
+            "expiry_formatted": target_expiry_fmt,
+            "available_expiries": available_expiries,
+            "status": "UNAVAILABLE",
+            "is_stale": False,
+            "market_open": is_market_open,
+            "data_provider": "Groww Trade API (v1)",
+            "last_updated": now_ist.isoformat(),
+            "last_updated_formatted": now_fmt,
+            "premium_timestamp_formatted": None,
+            "error_message": f"{display_sym} does not have an active NSE F&O lot specification.",
+            "config_message": None,
+            "strikes": [],
+        }
+
+    api_res = fetch_groww_option_chain(display_sym, target_expiry_date)
+
+    if api_res.get("ok"):
+        resolved_spot = api_res.get("underlying_ltp") or spot_price
+        result = {
+            "symbol": display_sym,
+            "ticker": ticker,
+            "company_name": COMPANY_NAMES.get(ticker, display_sym),
+            "lot_size": lot_size,
+            "spot_price": round(float(resolved_spot), 2),
+            "expiry_date": target_expiry_date,
+            "expiry_formatted": target_expiry_fmt,
+            "available_expiries": available_expiries,
+            "status": "LIVE" if is_market_open else "MARKET_CLOSED",
+            "is_stale": False,
+            "market_open": is_market_open,
+            "data_provider": "Groww Trade API (v1)",
+            "last_updated": now_ist.isoformat(),
+            "last_updated_formatted": now_fmt,
+            "premium_timestamp_formatted": now_fmt,
+            "error_message": None,
+            "config_message": None,
+            "strikes": api_res.get("strikes", []),
+        }
+        with _CACHE_LOCK:
+            _CHAIN_CACHE[cache_key] = {"cached_at": now_ts, "data": result}
+            _STALE_CHAIN_CACHE[cache_key] = result
+        return result
+
+    # API failed or credentials missing: check if we have a previous valid snapshot to retain as stale
+    with _CACHE_LOCK:
+        stale = _STALE_CHAIN_CACHE.get(cache_key)
+
+    if stale:
+        stale_copy = dict(stale)
+        stale_copy["status"] = "STALE"
+        stale_copy["is_stale"] = True
+        stale_copy["market_open"] = is_market_open
+        stale_copy["last_updated"] = now_ist.isoformat()
+        stale_copy["last_updated_formatted"] = now_fmt
+        stale_copy["error_message"] = api_res.get("error_message")
+        return stale_copy
+
+    err_code = api_res.get("error_code", "API_ERROR")
+    return {
+        "symbol": display_sym,
+        "ticker": ticker,
+        "company_name": COMPANY_NAMES.get(ticker, display_sym),
+        "lot_size": lot_size,
+        "spot_price": round(spot_price, 2),
+        "expiry_date": target_expiry_date,
+        "expiry_formatted": target_expiry_fmt,
+        "available_expiries": available_expiries,
+        "status": "MISSING_CREDENTIALS" if err_code == "MISSING_CREDENTIALS" else "API_ERROR",
+        "is_stale": False,
+        "market_open": is_market_open,
+        "data_provider": "Groww Trade API (v1)",
+        "last_updated": now_ist.isoformat(),
+        "last_updated_formatted": now_fmt,
+        "premium_timestamp_formatted": None,
+        "error_message": api_res.get("error_message"),
+        "config_message": (
+            "Set GROWW_ACCESS_TOKEN in backend / Vercel environment variables to fetch real CE & PE premiums."
+            if err_code == "MISSING_CREDENTIALS"
+            else None
+        ),
+        "strikes": [],
+    }

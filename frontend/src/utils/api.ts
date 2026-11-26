@@ -1548,3 +1548,62 @@ export async function fetchShortStraddleOpportunities(
   return res.json();
 }
 
+export interface OptionChainLeg {
+  trading_symbol: string;
+  ltp: number;
+  open_interest: number;
+  volume: number;
+  iv: number | null;
+  delta: number | null;
+  gamma: number | null;
+  theta: number | null;
+  vega: number | null;
+}
+
+export interface OptionChainStrike {
+  strike: number;
+  ce: OptionChainLeg | null;
+  pe: OptionChainLeg | null;
+}
+
+export interface OptionChainResponse {
+  symbol: string;
+  ticker: string;
+  company_name: string;
+  lot_size: number;
+  spot_price: number;
+  expiry_date: string;
+  expiry_formatted: string;
+  available_expiries: {
+    series: string;
+    expiry_date: string;
+    expiry_formatted: string;
+    days_to_expiry: number;
+  }[];
+  status: "LIVE" | "MARKET_CLOSED" | "STALE" | "MISSING_CREDENTIALS" | "API_ERROR" | "UNAVAILABLE";
+  is_stale: boolean;
+  market_open: boolean;
+  data_provider: string;
+  last_updated: string;
+  last_updated_formatted: string;
+  premium_timestamp_formatted: string | null;
+  error_message: string | null;
+  config_message: string | null;
+  strikes: OptionChainStrike[];
+}
+
+export async function fetchCompanyOptionChain(
+  symbol: string,
+  expiryDate?: string,
+  refresh = false
+): Promise<OptionChainResponse> {
+  const params = new URLSearchParams({ symbol });
+  if (expiryDate) params.set("expiry_date", expiryDate);
+  if (refresh) params.set("refresh", "true");
+  const res = await fetch(`${getApiBase()}/api/options/chain?${params.toString()}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`Failed to fetch option chain (${res.status})`);
+  return res.json();
+}
+

@@ -1685,4 +1685,21 @@ def get_options_short_straddles(
     return get_short_straddle_opportunities(expiry_date=expiry_date, force_refresh=refresh)
 
 
+@app.get("/api/options/chain")
+def get_options_chain(
+    symbol: str,
+    expiry_date: Optional[str] = None,
+    refresh: bool = False,
+    response: Response = None,
+):
+    """
+    Fetches real market option-chain data for a given NSE F&O stock & expiry
+    via Groww Trade API (v1), with caching, stale fallback, and freshness metadata.
+    """
+    if response:
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    from options_service import get_company_option_chain
+    return get_company_option_chain(symbol=symbol, expiry_date=expiry_date, force_refresh=refresh)
+
+
 

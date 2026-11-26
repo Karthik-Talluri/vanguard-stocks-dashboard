@@ -1,19 +1,20 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  fetchCompanyOptionChain,
   fetchShortStraddleOpportunities,
+  OptionChainLeg,
+  OptionChainResponse,
   OptionContractReference,
   ShortStraddleScanResponse,
 } from "../utils/api";
 import {
-  bsm,
   bsmPayoffAt,
   calculateNseCharges,
   computeAdaptiveStrangleStrikes,
   expiryPayoffAt,
   normCdf,
-  NSE_RISK_FREE_RATE,
   OptionLeg,
   OutlookType,
   roundToStrikeStep,
@@ -44,8 +45,9 @@ const STORAGE_KEY = "vanguard_saved_paper_strangles_v1";
 
 export default function OptionsView() {
   const [data, setData] = useState<ShortStraddleScanResponse | null>(null);
+  const [chainData, setChainData] = useState<OptionChainResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
-  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [chainLoading, setChainLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   // Searchable Stock Selector
@@ -59,8 +61,8 @@ export default function OptionsView() {
   const [lots, setLots] = useState<number>(1);
   const [putStrike, setPutStrike] = useState<number>(1300);
   const [callStrike, setCallStrike] = useState<number>(1500);
-  const [putLtp, setPutLtp] = useState<number>(25);
-  const [callLtp, setCallLtp] = useState<number>(25);
+  const [putLtp, setPutLtp] = useState<number>(0);
+  const [callLtp, setCallLtp] = useState<number>(0);
   const [isCustomQuotes, setIsCustomQuotes] = useState<boolean>(false);
   const [isCustomStrikes, setIsCustomStrikes] = useState<boolean>(false);
 
@@ -72,26 +74,24 @@ export default function OptionsView() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
-  const loadData = async (expiry?: string, forceRefresh = false) => {
-    if (forceRefresh) setRefreshing(true);
-    else setLoading(true);
+  const loadUniverse = async (expiry?: string) => {
+    setLoading(true);
     setError(null);
     try {
-      const res = await fetchShortStraddleOpportunities(expiry || undefined, forceRefresh);
+      const res = await fetchShortStraddleOpportunities(expiry || undefined, false);
       setData(res);
       if (!expiry && res.selected_expiry) {
         setSelectedExpiry(res.selected_expiry);
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to load NIFTY 50 F&O market data.");
+      setError(err instanceof Error ? err.message : "Failed to load NIFTY 50 F&O universe.");
     } finally {
       setLoading(false);
-      setRefreshing(false);
     }
   };
 
   useEffect(() => {
-    loadData();
+    loadUniverse();
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) setSavedStrategies(JSON.parse(raw));
@@ -100,7 +100,6 @@ export default function OptionsView() {
     }
   }, []);
 
-  // Close searchable dropdown on outside click
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
@@ -129,77 +128,155 @@ export default function OptionsView() {
   }, [stocksList, selectedTicker]);
 
   const expiryInfo = useMemo(() => {
-    const exps = data?.available_expiries || [];
+    const exps = chainData?.available_expiries || data?.available_expiries || [];
     return exps.find((e) => e.expiry_date === selectedExpiry) || exps[0];
-  }, [data, selectedExpiry]);
+  }, [chainData, data, selectedExpiry]);
 
+  const loadOptionChain = useCallback(
+    async (symbol: string, expiry?: string, forceRefresh = false) => {
+      if (!symbol) return;
+      setChainLoading(true);
+      try {
+        const res = await fetchCompanyOptionChain(symbol, expiry || undefined, forceRefresh);
+        setChainData(res);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Failed to fetch option chain.");
+      } finally {
+        setChainLoading(false);
+      }
+    },
+    []
+  );
+
+  // Fetch option chain when stock or expiry changes
+  useEffect(() => {
+    if (selectedStock?.symbol) {
+      loadOptionChain(selectedStock.symbol, selectedExpiry || undefined, false);
+    }
+  }, [selectedStock?.symbol, selectedExpiry, loadOptionChain]);
+
+  // Periodic refresh during market hours when live feed is active (every 45s)
+  useEffect(() => {
+    if (!selectedStock?.symbol || !chainData?.market_open || chainData.status !== "LIVE") return;
+    const timer = setInterval(() => {
+      loadOptionChain(selectedStock.symbol, selectedExpiry || undefined, true);
+    }, 45000);
+    return () => clearInterval(timer);
+  }, [selectedStock?.symbol, selectedExpiry, chainData?.market_open, chainData?.status, loadOptionChain]);
+
+  const spot = chainData?.spot_price || selectedStock?.spot_price || 0;
+  const lotSize = chainData?.lot_size || selectedStock?.lot_size || 0;
   const dte = Math.max(1, expiryInfo?.days_to_expiry ?? 30);
-  const ivPct = selectedStock?.hv20 ? Math.max(12, selectedStock.hv20) : 22;
 
   const suggested = useMemo(() => {
-    const spot = selectedStock?.spot_price || 1400;
-    return computeAdaptiveStrangleStrikes(spot, outlook);
-  }, [selectedStock?.spot_price, outlook]);
+    return computeAdaptiveStrangleStrikes(spot || 1400, outlook);
+  }, [spot, outlook]);
 
-  const applySuggested = (
-    targetStock: OptionContractReference | undefined,
-    targetOutlook: OutlookType,
-    targetDte: number
-  ) => {
-    if (!targetStock) return;
-    const spot = targetStock.spot_price;
-    const s = computeAdaptiveStrangleStrikes(spot, targetOutlook);
-    const sigma = Math.max(0.05, (targetStock.hv20 || 22) / 100);
-    const T = Math.max(1, targetDte) / 365;
-    const pEst = Math.max(
-      0.5,
-      Math.round(bsm(spot, s.putStrike, T, NSE_RISK_FREE_RATE, sigma * 1.05, "P").price * 20) / 20
-    );
-    const cEst = Math.max(
-      0.5,
-      Math.round(bsm(spot, s.callStrike, T, NSE_RISK_FREE_RATE, sigma * 1.02, "C").price * 20) / 20
-    );
-    setPutStrike(s.putStrike);
-    setCallStrike(s.callStrike);
-    setPutLtp(pEst);
-    setCallLtp(cEst);
-    setIsCustomStrikes(false);
-    setIsCustomQuotes(false);
-    setPaperFeedback(null);
-  };
+  const lookupChainLegs = useCallback(
+    (pStrike: number, cStrike: number): { peLeg: OptionChainLeg | null; ceLeg: OptionChainLeg | null } => {
+      const strikes = chainData?.strikes || [];
+      if (strikes.length === 0) return { peLeg: null, ceLeg: null };
+      const peRow = strikes.reduce((best, cur) =>
+        Math.abs(cur.strike - pStrike) < Math.abs(best.strike - pStrike) ? cur : best
+      );
+      const ceRow = strikes.reduce((best, cur) =>
+        Math.abs(cur.strike - cStrike) < Math.abs(best.strike - cStrike) ? cur : best
+      );
+      return { peLeg: peRow?.pe || null, ceLeg: ceRow?.ce || null };
+    },
+    [chainData]
+  );
 
-  // Auto-recalculate when stock, outlook, or DTE changes
+  const applySuggested = useCallback(
+    (targetSpot: number, targetOutlook: OutlookType) => {
+      if (!targetSpot) return;
+      const s = computeAdaptiveStrangleStrikes(targetSpot, targetOutlook);
+      const strikes = chainData?.strikes || [];
+      let nextPut = s.putStrike;
+      let nextCall = s.callStrike;
+      let nextPutLtp = 0;
+      let nextCallLtp = 0;
+
+      if (strikes.length > 0) {
+        const peRow = strikes.reduce((best, cur) =>
+          Math.abs(cur.strike - s.putStrike) < Math.abs(best.strike - s.putStrike) ? cur : best
+        );
+        const ceRow = strikes.reduce((best, cur) =>
+          Math.abs(cur.strike - s.callStrike) < Math.abs(best.strike - s.callStrike) ? cur : best
+        );
+        nextPut = peRow.strike;
+        nextCall = ceRow.strike;
+        nextPutLtp = peRow.pe?.ltp ?? 0;
+        nextCallLtp = ceRow.ce?.ltp ?? 0;
+      }
+
+      setPutStrike(nextPut);
+      setCallStrike(nextCall);
+      setPutLtp(nextPutLtp);
+      setCallLtp(nextCallLtp);
+      setIsCustomStrikes(false);
+      setIsCustomQuotes(false);
+      setPaperFeedback(null);
+    },
+    [chainData]
+  );
+
+  // Sync suggested strikes & real premiums when stock, outlook, or option-chain payload updates
   useEffect(() => {
-    if (selectedStock) {
-      applySuggested(selectedStock, outlook, dte);
+    if (spot > 0 && !isCustomStrikes) {
+      applySuggested(spot, outlook);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedStock?.ticker, outlook, dte]);
+  }, [selectedStock?.ticker, outlook, chainData]);
 
-  // Recalculate model premiums when user manually steps strikes (unless user manually edited LTPs)
-  const updateStrikesAndModelPremiums = (nextPut: number, nextCall: number) => {
+  // Reset custom flags when switching stock or outlook
+  const handleSelectStock = (ticker: string) => {
+    setIsCustomStrikes(false);
+    setIsCustomQuotes(false);
+    setSelectedTicker(ticker);
+    setDropdownOpen(false);
+    setStockSearch("");
+  };
+
+  const handleSelectOutlook = (nextOutlook: OutlookType) => {
+    setIsCustomStrikes(false);
+    setIsCustomQuotes(false);
+    setOutlook(nextOutlook);
+  };
+
+  const updateStrikesFromChain = (nextPut: number, nextCall: number) => {
     setPutStrike(nextPut);
     setCallStrike(nextCall);
     setIsCustomStrikes(true);
-    if (selectedStock && !isCustomQuotes) {
-      const sigma = Math.max(0.05, ivPct / 100);
-      const T = dte / 365;
-      const pEst = Math.max(
-        0.5,
-        Math.round(bsm(selectedStock.spot_price, nextPut, T, NSE_RISK_FREE_RATE, sigma * 1.05, "P").price * 20) / 20
-      );
-      const cEst = Math.max(
-        0.5,
-        Math.round(bsm(selectedStock.spot_price, nextCall, T, NSE_RISK_FREE_RATE, sigma * 1.02, "C").price * 20) / 20
-      );
-      setPutLtp(pEst);
-      setCallLtp(cEst);
+    if (!isCustomQuotes && chainData?.strikes && chainData.strikes.length > 0) {
+      const { peLeg, ceLeg } = lookupChainLegs(nextPut, nextCall);
+      setPutLtp(peLeg?.ltp ?? 0);
+      setCallLtp(ceLeg?.ltp ?? 0);
     }
   };
 
-  const lotSize = selectedStock?.lot_size || 0;
+  const activeLegs = useMemo(
+    () => lookupChainLegs(putStrike, callStrike),
+    [lookupChainLegs, putStrike, callStrike]
+  );
+
+  const hasMarketQuotes = Boolean(
+    chainData &&
+      chainData.strikes.length > 0 &&
+      activeLegs.peLeg !== null &&
+      activeLegs.ceLeg !== null &&
+      !isCustomQuotes
+  );
+
+  const activeIvPct = useMemo(() => {
+    const ivs = [activeLegs.peLeg?.iv, activeLegs.ceLeg?.iv].filter(
+      (v): v is number => typeof v === "number" && v > 0
+    );
+    if (ivs.length > 0) return ivs.reduce((a, b) => a + b, 0) / ivs.length;
+    return selectedStock?.hv20 ? Math.max(12, selectedStock.hv20) : null;
+  }, [activeLegs, selectedStock?.hv20]);
+
   const qty = lotSize * Math.max(1, lots);
-  const spot = selectedStock?.spot_price || 0;
 
   const legs: OptionLeg[] = useMemo(
     () => [
@@ -209,22 +286,25 @@ export default function OptionsView() {
     [putStrike, putLtp, callStrike, callLtp]
   );
 
-  const charges = useMemo(() => calculateNseCharges(legs, qty), [legs, qty]);
+  const hasValidPremiums = putLtp > 0 && callLtp > 0;
+  const charges = useMemo(() => (hasValidPremiums ? calculateNseCharges(legs, qty) : 0), [hasValidPremiums, legs, qty]);
   const totalPremiumPerShare = putLtp + callLtp;
   const grossCredit = totalPremiumPerShare * qty;
-  const maxProfit = Math.round(grossCredit - charges);
-  const lowerBreakeven = Math.max(0, +(putStrike - totalPremiumPerShare).toFixed(2));
-  const upperBreakeven = +(callStrike + totalPremiumPerShare).toFixed(2);
-  const estMargin = Math.round(spot * qty * 0.21);
+  const maxProfit = hasValidPremiums ? Math.round(grossCredit - charges) : 0;
+  const lowerBreakeven = hasValidPremiums ? Math.max(0, +(putStrike - totalPremiumPerShare).toFixed(2)) : 0;
+  const upperBreakeven = hasValidPremiums ? +(callStrike + totalPremiumPerShare).toFixed(2) : 0;
+  const estMargin = spot > 0 ? Math.round(spot * qty * 0.21) : 0;
 
   const popPct = useMemo(() => {
-    if (!spot || upperBreakeven <= lowerBreakeven || lowerBreakeven <= 0) return 0;
-    const sigma = Math.max(0.05, ivPct / 100);
+    if (!hasValidPremiums || !spot || !activeIvPct || upperBreakeven <= lowerBreakeven || lowerBreakeven <= 0) {
+      return null;
+    }
+    const sigma = Math.max(0.05, activeIvPct / 100);
     const T = dte / 365;
     const zU = Math.log(upperBreakeven / spot) / (sigma * Math.sqrt(T));
     const zL = Math.log(lowerBreakeven / spot) / (sigma * Math.sqrt(T));
     return Math.max(5, Math.min(95, (normCdf(zU) - normCdf(zL)) * 100));
-  }, [spot, lowerBreakeven, upperBreakeven, ivPct, dte]);
+  }, [hasValidPremiums, spot, activeIvPct, lowerBreakeven, upperBreakeven, dte]);
 
   // Draw Payoff Chart
   useEffect(() => {
@@ -253,6 +333,18 @@ export default function OptionsView() {
       const H = rect.height;
       ctx.clearRect(0, 0, W, H);
 
+      if (!hasValidPremiums) {
+        ctx.fillStyle = cMuted;
+        ctx.font = "12px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(
+          "Awaiting real CE & PE premiums (configure Groww API credentials or enter manual LTPs)",
+          W / 2,
+          H / 2
+        );
+        return;
+      }
+
       const padL = 68;
       const padR = 18;
       const padT = 24;
@@ -271,7 +363,7 @@ export default function OptionsView() {
       let maxY = 0;
 
       const T_cur = Math.max(1, Math.round(dte * 0.7)) / 365;
-      const sigma = Math.max(0.05, ivPct / 100);
+      const sigma = Math.max(0.05, (activeIvPct || 22) / 100);
 
       for (let i = 0; i <= N; i++) {
         const px = minX + (i / N) * (maxX - minX);
@@ -292,7 +384,6 @@ export default function OptionsView() {
       const yToPx = (y: number) => padT + ((maxY - y) / (maxY - minY)) * ph;
       const zeroY = yToPx(0);
 
-      // Zero axis
       ctx.strokeStyle = cBorder;
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -300,7 +391,6 @@ export default function OptionsView() {
       ctx.lineTo(W - padR, zeroY);
       ctx.stroke();
 
-      // Profit / Loss shading
       for (let i = 0; i < N; i++) {
         const x1 = xToPx(xs[i]);
         const x2 = xToPx(xs[i + 1]);
@@ -316,7 +406,6 @@ export default function OptionsView() {
         ctx.fill();
       }
 
-      // Expiry Curve (Solid)
       ctx.strokeStyle = cBuy;
       ctx.lineWidth = 2.4;
       ctx.beginPath();
@@ -328,7 +417,6 @@ export default function OptionsView() {
       });
       ctx.stroke();
 
-      // Pre-Expiry Curve (Dashed)
       ctx.strokeStyle = cAccent;
       ctx.lineWidth = 1.8;
       ctx.setLineDash([5, 4]);
@@ -365,13 +453,11 @@ export default function OptionsView() {
       drawMarker(lowerBreakeven, cMuted, `LBE ${Math.round(lowerBreakeven)}`, 22);
       drawMarker(upperBreakeven, cMuted, `UBE ${Math.round(upperBreakeven)}`, 22);
 
-      // Y-axis labels
       ctx.fillStyle = cMuted;
       ctx.font = "10px monospace";
       ctx.textAlign = "right";
       [minY, 0, maxY].forEach((yv) => ctx.fillText(fmtINR(yv), padL - 6, yToPx(yv) + 3));
 
-      // X-axis labels
       ctx.textAlign = "center";
       for (let k = 0; k <= 4; k++) {
         const xv = minX + (k / 4) * (maxX - minX);
@@ -382,10 +468,14 @@ export default function OptionsView() {
     draw();
     window.addEventListener("resize", draw);
     return () => window.removeEventListener("resize", draw);
-  }, [spot, putStrike, callStrike, lowerBreakeven, upperBreakeven, legs, qty, charges, dte, ivPct]);
+  }, [hasValidPremiums, spot, putStrike, callStrike, lowerBreakeven, upperBreakeven, legs, qty, charges, dte, activeIvPct]);
 
   const handleSavePaperTrade = () => {
     if (!selectedStock) return;
+    if (!hasValidPremiums) {
+      setPaperFeedback("Cannot save paper trade without valid Put & Call premiums.");
+      return;
+    }
     if (!riskAck) {
       setPaperFeedback("Please acknowledge the unlimited-loss & physical-settlement risk warning first.");
       return;
@@ -423,8 +513,61 @@ export default function OptionsView() {
     );
   }
 
+  const statusBadge = (() => {
+    const st = chainData?.status;
+    if (st === "LIVE") return { text: "LIVE OPTION CHAIN", bg: "rgba(16, 185, 129, 0.14)", color: "var(--color-buy)" };
+    if (st === "MARKET_CLOSED") return { text: "MARKET CLOSED (LATEST SESSION)", bg: "rgba(245, 158, 11, 0.14)", color: "#d97706" };
+    if (st === "STALE") return { text: "STALE (RETAINED LAST VALID)", bg: "rgba(245, 158, 11, 0.18)", color: "#d97706" };
+    if (st === "MISSING_CREDENTIALS") return { text: "API CREDENTIALS MISSING", bg: "rgba(239, 68, 68, 0.12)", color: "var(--color-sell)" };
+    return { text: "OPTION CHAIN UNAVAILABLE", bg: "rgba(239, 68, 68, 0.12)", color: "var(--color-sell)" };
+  })();
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+      {/* Data Freshness & Provider Status Banner */}
+      <div
+        className="glass-panel"
+        style={{
+          padding: "10px 14px",
+          display: "flex",
+          flexDirection: "column",
+          gap: "6px",
+          border: chainData?.status === "LIVE" ? "1px solid rgba(16, 185, 129, 0.35)" : "1px solid rgba(245, 158, 11, 0.45)",
+        }}
+      >
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "8px", fontSize: "11px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <span
+              style={{
+                padding: "2px 8px",
+                borderRadius: "6px",
+                fontWeight: "800",
+                background: statusBadge.bg,
+                color: statusBadge.color,
+              }}
+            >
+              {statusBadge.text}
+            </span>
+            <span style={{ color: "var(--color-text-secondary)" }}>
+              Provider: <strong>{chainData?.data_provider || "Groww Trade API (v1)"}</strong>
+            </span>
+          </div>
+          <div style={{ color: "var(--color-text-muted)" }}>
+            Last Update: <strong>{chainData?.last_updated_formatted || data?.last_updated_formatted || "—"}</strong>
+            {chainData?.premium_timestamp_formatted && (
+              <> &middot; Premium Timestamp: <strong>{chainData.premium_timestamp_formatted}</strong></>
+            )}
+          </div>
+        </div>
+
+        {(chainData?.error_message || chainData?.config_message) && (
+          <div style={{ fontSize: "11px", color: "var(--color-text-secondary)", lineHeight: 1.4 }}>
+            {chainData.error_message} {chainData.config_message && <strong>{chainData.config_message}</strong>}{" "}
+            You can still enter manual CE &amp; PE LTPs below for paper-trading calculations.
+          </div>
+        )}
+      </div>
+
       {/* Top Section: Stock Selection & Information */}
       <div className="glass-panel" style={{ padding: "clamp(12px, 3vw, 16px)", display: "flex", flexDirection: "column", gap: "12px" }}>
         <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "12px" }}>
@@ -501,11 +644,7 @@ export default function OptionsView() {
                       <button
                         key={s.ticker}
                         type="button"
-                        onClick={() => {
-                          setSelectedTicker(s.ticker);
-                          setDropdownOpen(false);
-                          setStockSearch("");
-                        }}
+                        onClick={() => handleSelectStock(s.ticker)}
                         style={{
                           width: "100%",
                           padding: "8px 12px",
@@ -546,7 +685,7 @@ export default function OptionsView() {
               <div>
                 <div style={{ fontSize: "10px", color: "var(--color-text-muted)" }}>SPOT PRICE</div>
                 <div style={{ fontSize: "17px", fontWeight: "900", fontVariantNumeric: "tabular-nums" }}>
-                  ₹{selectedStock.spot_price.toLocaleString("en-IN")}{" "}
+                  ₹{spot.toLocaleString("en-IN")}{" "}
                   <span style={{ fontSize: "12px", color: selectedStock.change_pct >= 0 ? "var(--color-buy)" : "var(--color-sell)" }}>
                     ({selectedStock.change_pct >= 0 ? "+" : ""}
                     {selectedStock.change_pct.toFixed(2)}%)
@@ -555,7 +694,7 @@ export default function OptionsView() {
               </div>
               <div>
                 <div style={{ fontSize: "10px", color: "var(--color-text-muted)" }}>LOT SIZE</div>
-                <div style={{ fontSize: "14px", fontWeight: "800" }}>{selectedStock.lot_size} sh</div>
+                <div style={{ fontSize: "14px", fontWeight: "800" }}>{lotSize} sh</div>
               </div>
               <div>
                 <div style={{ fontSize: "10px", color: "var(--color-text-muted)" }}>STRIKE STEP</div>
@@ -567,37 +706,24 @@ export default function OptionsView() {
               </div>
               <button
                 type="button"
-                onClick={() => loadData(selectedExpiry, true)}
-                disabled={refreshing}
+                onClick={() => selectedStock && loadOptionChain(selectedStock.symbol, selectedExpiry || undefined, true)}
+                disabled={chainLoading}
                 style={{
                   padding: "7px 12px",
                   borderRadius: "8px",
                   border: "1px solid var(--border-subtle)",
-                  background: "var(--bg-main)",
-                  color: "var(--color-text-primary)",
+                  background: "var(--accent-ml)",
+                  color: "#ffffff",
                   fontSize: "12px",
                   fontWeight: "700",
-                  cursor: "pointer",
+                  cursor: chainLoading ? "not-allowed" : "pointer",
+                  opacity: chainLoading ? 0.7 : 1,
                 }}
               >
-                {refreshing ? "Refreshing..." : "Refresh"}
+                {chainLoading ? "Refreshing..." : "Refresh Option Chain"}
               </button>
             </div>
           )}
-        </div>
-
-        <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "6px", fontSize: "11px", color: "var(--color-text-muted)" }}>
-          <span>
-            Strategy: <strong style={{ color: "var(--color-text-primary)" }}>Adaptive Short Strangle</strong> (Sell OTM Put + Sell OTM Call)
-          </span>
-          <span>
-            {data?.live_option_chain_available
-              ? "Live Option Chain"
-              : isCustomQuotes
-                ? "User-Entered Option LTPs"
-                : "Model Estimate (BSM from HV20) — Edit LTPs for live quotes"}{" "}
-            &middot; Updated: {data?.last_updated_formatted || "—"}
-          </span>
         </div>
       </div>
 
@@ -610,27 +736,9 @@ export default function OptionsView() {
       {/* Middle Section: Three Large Selectable Market Outlook Cards */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" }}>
         {[
-          {
-            id: "neutral" as OutlookType,
-            title: "Neutral",
-            subtitle: "Sideways movement expected",
-            rule: "Put −100 pts / Call +100 pts",
-            accent: "var(--accent-ml)",
-          },
-          {
-            id: "bullish" as OutlookType,
-            title: "Bullish",
-            subtitle: "Mild upward movement expected",
-            rule: "Put −50 pts / Call +150 pts",
-            accent: "var(--color-buy)",
-          },
-          {
-            id: "bearish" as OutlookType,
-            title: "Bearish",
-            subtitle: "Mild downward movement expected",
-            rule: "Put −150 pts / Call +50 pts",
-            accent: "var(--color-sell)",
-          },
+          { id: "neutral" as OutlookType, title: "Neutral", subtitle: "Sideways movement expected", rule: "Put −100 pts / Call +100 pts", accent: "var(--accent-ml)" },
+          { id: "bullish" as OutlookType, title: "Bullish", subtitle: "Mild upward movement expected", rule: "Put −50 pts / Call +150 pts", accent: "var(--color-buy)" },
+          { id: "bearish" as OutlookType, title: "Bearish", subtitle: "Mild downward movement expected", rule: "Put −150 pts / Call +50 pts", accent: "var(--color-sell)" },
         ].map((card) => {
           const isSelected = outlook === card.id;
           const preview = computeAdaptiveStrangleStrikes(spot || 1400, card.id);
@@ -638,7 +746,7 @@ export default function OptionsView() {
             <button
               key={card.id}
               type="button"
-              onClick={() => setOutlook(card.id)}
+              onClick={() => handleSelectOutlook(card.id)}
               className="glass-panel"
               style={{
                 padding: "14px 16px",
@@ -672,30 +780,20 @@ export default function OptionsView() {
       </div>
 
       {/* Strategy Output Metrics */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
-          gap: "8px",
-        }}
-      >
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "8px" }}>
         {[
           { label: "Sell Put Strike", val: `₹${putStrike}`, color: "var(--color-sell)" },
           { label: "Sell Call Strike", val: `₹${callStrike}`, color: "var(--color-sell)" },
-          { label: "Put Premium", val: `₹${putLtp.toFixed(2)}`, color: "var(--color-text-primary)" },
-          { label: "Call Premium", val: `₹${callLtp.toFixed(2)}`, color: "var(--color-text-primary)" },
-          { label: "Total Premium", val: `₹${totalPremiumPerShare.toFixed(2)}`, color: "var(--color-buy)" },
-          { label: "Max Profit (Net)", val: fmtINR(maxProfit), color: "var(--color-buy)" },
-          { label: "Lower Breakeven", val: `₹${lowerBreakeven}`, color: "var(--color-text-primary)" },
-          { label: "Upper Breakeven", val: `₹${upperBreakeven}`, color: "var(--color-text-primary)" },
-          { label: "Est. Margin", val: fmtINR(estMargin), color: "var(--color-text-primary)" },
-          { label: "Prob. of Profit", val: `${popPct.toFixed(1)}%`, color: "var(--accent-ml)" },
+          { label: isCustomQuotes ? "Put LTP (Manual)" : "Put Premium", val: putLtp > 0 ? `₹${putLtp.toFixed(2)}` : "—", color: "var(--color-text-primary)" },
+          { label: isCustomQuotes ? "Call LTP (Manual)" : "Call Premium", val: callLtp > 0 ? `₹${callLtp.toFixed(2)}` : "—", color: "var(--color-text-primary)" },
+          { label: "Total Premium", val: hasValidPremiums ? `₹${totalPremiumPerShare.toFixed(2)}` : "—", color: "var(--color-buy)" },
+          { label: "Max Profit (Net)", val: hasValidPremiums ? fmtINR(maxProfit) : "—", color: "var(--color-buy)" },
+          { label: "Lower Breakeven", val: hasValidPremiums ? `₹${lowerBreakeven}` : "—", color: "var(--color-text-primary)" },
+          { label: "Upper Breakeven", val: hasValidPremiums ? `₹${upperBreakeven}` : "—", color: "var(--color-text-primary)" },
+          { label: "Est. Margin", val: estMargin > 0 ? fmtINR(estMargin) : "—", color: "var(--color-text-primary)" },
+          { label: "Prob. of Profit", val: popPct !== null ? `${popPct.toFixed(1)}%` : "—", color: "var(--accent-ml)" },
         ].map((m) => (
-          <div
-            key={m.label}
-            className="glass-panel"
-            style={{ padding: "9px 10px", display: "flex", flexDirection: "column", gap: "2px" }}
-          >
+          <div key={m.label} className="glass-panel" style={{ padding: "9px 10px", display: "flex", flexDirection: "column", gap: "2px" }}>
             <div style={{ fontSize: "10px", color: "var(--color-text-muted)" }}>{m.label}</div>
             <div style={{ fontSize: "14px", fontWeight: "800", color: m.color, fontVariantNumeric: "tabular-nums" }}>
               {m.val}
@@ -703,6 +801,20 @@ export default function OptionsView() {
           </div>
         ))}
       </div>
+
+      {/* Live OI, Volume & Greeks Strip (when real option-chain leg data is available) */}
+      {(activeLegs.peLeg || activeLegs.ceLeg) && (
+        <div className="glass-panel" style={{ padding: "10px 14px", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px", fontSize: "11px" }}>
+          <div>
+            <strong style={{ color: "var(--color-sell)" }}>PUT ({putStrike} PE) Market Data:</strong>{" "}
+            OI {activeLegs.peLeg?.open_interest.toLocaleString("en-IN") ?? "—"} &middot; Vol {activeLegs.peLeg?.volume.toLocaleString("en-IN") ?? "—"} &middot; IV {activeLegs.peLeg?.iv !== null && activeLegs.peLeg?.iv !== undefined ? `${activeLegs.peLeg.iv}%` : "—"} &middot; Δ {activeLegs.peLeg?.delta ?? "—"} &middot; Θ {activeLegs.peLeg?.theta ?? "—"}
+          </div>
+          <div>
+            <strong style={{ color: "var(--color-sell)" }}>CALL ({callStrike} CE) Market Data:</strong>{" "}
+            OI {activeLegs.ceLeg?.open_interest.toLocaleString("en-IN") ?? "—"} &middot; Vol {activeLegs.ceLeg?.volume.toLocaleString("en-IN") ?? "—"} &middot; IV {activeLegs.ceLeg?.iv !== null && activeLegs.ceLeg?.iv !== undefined ? `${activeLegs.ceLeg.iv}%` : "—"} &middot; Δ {activeLegs.ceLeg?.delta ?? "—"} &middot; Θ {activeLegs.ceLeg?.theta ?? "—"}
+          </div>
+        </div>
+      )}
 
       {/* Main Content: Payoff Graph + Simple Trade Configuration */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(310px, 1fr))", gap: "14px" }}>
@@ -714,7 +826,7 @@ export default function OptionsView() {
                 Short Strangle Payoff Graph
               </div>
               <div style={{ fontSize: "11px", color: "var(--color-text-muted)" }}>
-                Solid green = Expiry P&amp;L &middot; Dashed = Theoretical pre-expiry P&amp;L (IV {ivPct.toFixed(1)}%)
+                {hasMarketQuotes ? "Using Groww Trade API market LTPs" : isCustomQuotes ? "Using manual user-entered LTPs" : "Enter manual LTPs or connect Groww API"}
               </div>
             </div>
             {isCustomStrikes && (
@@ -735,7 +847,7 @@ export default function OptionsView() {
             </div>
             <button
               type="button"
-              onClick={() => applySuggested(selectedStock, outlook, dte)}
+              onClick={() => applySuggested(spot, outlook)}
               style={{
                 padding: "4px 10px",
                 borderRadius: "6px",
@@ -756,10 +868,7 @@ export default function OptionsView() {
               <div style={{ fontSize: "10px", color: "var(--color-text-muted)", marginBottom: "4px" }}>Expiry Date</div>
               <select
                 value={selectedExpiry}
-                onChange={(e) => {
-                  setSelectedExpiry(e.target.value);
-                  loadData(e.target.value, false);
-                }}
+                onChange={(e) => setSelectedExpiry(e.target.value)}
                 style={{
                   width: "100%",
                   padding: "7px 8px",
@@ -770,7 +879,7 @@ export default function OptionsView() {
                   fontSize: "12px",
                 }}
               >
-                {(data?.available_expiries || []).map((exp) => (
+                {(chainData?.available_expiries || data?.available_expiries || []).map((exp) => (
                   <option key={exp.expiry_date} value={exp.expiry_date}>
                     {exp.expiry_formatted} ({exp.days_to_expiry}d)
                   </option>
@@ -801,7 +910,7 @@ export default function OptionsView() {
             </div>
           </div>
 
-          {/* Put & Call Strike + LTP Controls */}
+          {/* Put & Call Strike + Manual LTP Controls */}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
             <div style={{ padding: "10px", borderRadius: "8px", background: "var(--bg-main)", border: "1px solid var(--border-subtle)" }}>
               <div style={{ fontSize: "11px", fontWeight: "800", color: "var(--color-sell)", marginBottom: "6px" }}>
@@ -811,7 +920,7 @@ export default function OptionsView() {
               <div style={{ display: "flex", gap: "4px", marginBottom: "8px" }}>
                 <button
                   type="button"
-                  onClick={() => updateStrikesAndModelPremiums(Math.max(suggested.strikeStep, putStrike - suggested.strikeStep), callStrike)}
+                  onClick={() => updateStrikesFromChain(Math.max(suggested.strikeStep, putStrike - suggested.strikeStep), callStrike)}
                   style={{ padding: "4px 8px", borderRadius: "6px", border: "1px solid var(--border-subtle)", background: "var(--bg-card)", cursor: "pointer" }}
                 >
                   −
@@ -821,7 +930,7 @@ export default function OptionsView() {
                   step={suggested.strikeStep}
                   value={putStrike}
                   onChange={(e) =>
-                    updateStrikesAndModelPremiums(
+                    updateStrikesFromChain(
                       roundToStrikeStep(Number(e.target.value) || putStrike, suggested.strikeStep),
                       callStrike
                     )
@@ -839,20 +948,23 @@ export default function OptionsView() {
                 />
                 <button
                   type="button"
-                  onClick={() => updateStrikesAndModelPremiums(putStrike + suggested.strikeStep, callStrike)}
+                  onClick={() => updateStrikesFromChain(putStrike + suggested.strikeStep, callStrike)}
                   style={{ padding: "4px 8px", borderRadius: "6px", border: "1px solid var(--border-subtle)", background: "var(--bg-card)", cursor: "pointer" }}
                 >
                   +
                 </button>
               </div>
-              <div style={{ fontSize: "10px", color: "var(--color-text-muted)", marginBottom: "3px" }}>Put LTP (₹)</div>
+              <div style={{ fontSize: "10px", color: "var(--color-text-muted)", marginBottom: "3px" }}>
+                {isCustomQuotes ? "Put LTP (Manual ₹)" : "Put LTP (Market ₹)"}
+              </div>
               <input
                 type="number"
                 step="0.05"
-                min="0.05"
-                value={putLtp}
+                min="0"
+                value={putLtp || ""}
+                placeholder="Enter Put LTP"
                 onChange={(e) => {
-                  setPutLtp(Math.max(0.05, Number(e.target.value) || 0.05));
+                  setPutLtp(Math.max(0, Number(e.target.value) || 0));
                   setIsCustomQuotes(true);
                 }}
                 style={{
@@ -875,7 +987,7 @@ export default function OptionsView() {
               <div style={{ display: "flex", gap: "4px", marginBottom: "8px" }}>
                 <button
                   type="button"
-                  onClick={() => updateStrikesAndModelPremiums(putStrike, Math.max(putStrike + suggested.strikeStep, callStrike - suggested.strikeStep))}
+                  onClick={() => updateStrikesFromChain(putStrike, Math.max(putStrike + suggested.strikeStep, callStrike - suggested.strikeStep))}
                   style={{ padding: "4px 8px", borderRadius: "6px", border: "1px solid var(--border-subtle)", background: "var(--bg-card)", cursor: "pointer" }}
                 >
                   −
@@ -885,7 +997,7 @@ export default function OptionsView() {
                   step={suggested.strikeStep}
                   value={callStrike}
                   onChange={(e) =>
-                    updateStrikesAndModelPremiums(
+                    updateStrikesFromChain(
                       putStrike,
                       roundToStrikeStep(Number(e.target.value) || callStrike, suggested.strikeStep)
                     )
@@ -903,20 +1015,23 @@ export default function OptionsView() {
                 />
                 <button
                   type="button"
-                  onClick={() => updateStrikesAndModelPremiums(putStrike, callStrike + suggested.strikeStep)}
+                  onClick={() => updateStrikesFromChain(putStrike, callStrike + suggested.strikeStep)}
                   style={{ padding: "4px 8px", borderRadius: "6px", border: "1px solid var(--border-subtle)", background: "var(--bg-card)", cursor: "pointer" }}
                 >
                   +
                 </button>
               </div>
-              <div style={{ fontSize: "10px", color: "var(--color-text-muted)", marginBottom: "3px" }}>Call LTP (₹)</div>
+              <div style={{ fontSize: "10px", color: "var(--color-text-muted)", marginBottom: "3px" }}>
+                {isCustomQuotes ? "Call LTP (Manual ₹)" : "Call LTP (Market ₹)"}
+              </div>
               <input
                 type="number"
                 step="0.05"
-                min="0.05"
-                value={callLtp}
+                min="0"
+                value={callLtp || ""}
+                placeholder="Enter Call LTP"
                 onChange={(e) => {
-                  setCallLtp(Math.max(0.05, Number(e.target.value) || 0.05));
+                  setCallLtp(Math.max(0, Number(e.target.value) || 0));
                   setIsCustomQuotes(true);
                 }}
                 style={{
@@ -932,9 +1047,8 @@ export default function OptionsView() {
             </div>
           </div>
 
-          {/* Risk Warning & Paper Trade Save */}
           <div style={{ padding: "10px", borderRadius: "8px", background: "rgba(239, 68, 68, 0.08)", border: "1px solid rgba(239, 68, 68, 0.3)", fontSize: "11px", lineHeight: 1.4 }}>
-            <strong style={{ color: "var(--color-sell)" }}>Risk Warning:</strong> Max profit is capped at net premium ({fmtINR(maxProfit)}). Naked Short Strangles carry substantial downside risk, theoretically unlimited upside risk, ~{fmtINR(estMargin)} SPAN+Exposure margin, and compulsory NSE physical settlement at expiry (E-4 delivery margin).
+            <strong style={{ color: "var(--color-sell)" }}>Risk Warning:</strong> Max profit is capped at net premium ({hasValidPremiums ? fmtINR(maxProfit) : "—"}). Naked Short Strangles carry substantial downside risk, theoretically unlimited upside risk, ~{fmtINR(estMargin)} SPAN+Exposure margin, and compulsory NSE physical settlement at expiry (E-4 delivery margin).
           </div>
 
           <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "11px", color: "var(--color-text-secondary)", cursor: "pointer" }}>
@@ -968,7 +1082,7 @@ export default function OptionsView() {
         </div>
       </div>
 
-      {/* Saved Paper Strategies List (when any) */}
+      {/* Saved Paper Strategies List */}
       {savedStrategies.length > 0 && (
         <div className="glass-panel" style={{ padding: "clamp(12px, 3vw, 16px)", display: "flex", flexDirection: "column", gap: "8px" }}>
           <div style={{ fontSize: "13px", fontWeight: "800", color: "var(--color-text-primary)" }}>
