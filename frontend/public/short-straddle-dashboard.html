@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nifty 50 Stock Short Straddle & Iron Butterfly Dashboard</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --background: #0b1120;
+      --card: #111827;
+      --border: #1f2937;
+      --foreground: #f1f5f9;
+      --muted-foreground: #94a3b8;
+      --primary: #6366f1;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --error: #ef4444;
+    }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    input[type="number"]::-webkit-inner-spin-button { opacity: 0.6; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-4 md:p-6">
+  <div class="max-w-7xl mx-auto space-y-5">
+
+    <!-- Top Notice Banner: Data Provenance -->
+    <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+      <div class="flex items-start gap-2.5">
+        <span class="px-2 py-0.5 rounded font-semibold bg-[var(--warning)]/15 text-[var(--warning)] shrink-0">DATA PROVENANCE</span>
+        <span class="text-[var(--muted-foreground)] leading-relaxed">
+          <strong class="text-[var(--foreground)]">Spot &amp; Volatility (HV10/20/30/60, ATR):</strong> Computed from workspace historical CSVs through <span class="font-mono">2026-11-08</span>.
+          <strong class="text-[var(--foreground)]">RELIANCE 29-Dec-2026 Sample:</strong> Delayed NSE/web-grounded option chain.
+          <strong class="text-[var(--foreground)]">Other Stocks:</strong> Theoretical BSM estimates from realized HV20 — <span class="underline">enter live NSE/broker LTPs below before trading</span>.
+        </span>
+      </div>
+      <div class="text-[var(--muted-foreground)] font-mono shrink-0">Expiry: 29 Dec 2026</div>
+    </div>
+
+    <!-- Stock Selector & Strategy Controls -->
+    <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 id="hdrName" class="text-lg font-bold tracking-tight">Cipla Ltd.</h1>
+            <span id="hdrTicker" class="px-2 py-0.5 text-xs font-mono rounded bg-[var(--primary)]/15 text-[var(--primary)] font-semibold">CIPLA</span>
+            <span id="hdrBadge" class="px-2 py-0.5 text-xs rounded font-medium"></span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
+            Spot: <span id="hdrSpot" class="font-mono font-semibold text-[var(--foreground)]"></span>
+            (<span id="hdrChg" class="font-mono"></span>) &middot;
+            ATM Strike: <span id="hdrAtm" class="font-mono font-semibold text-[var(--foreground)]"></span> &middot;
+            Lot Size: <span id="hdrLot" class="font-mono font-semibold text-[var(--foreground)]"></span> &middot;
+            Strategy: <span id="hdrStrat" class="font-semibold text-[var(--foreground)]"></span>
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <label class="flex items-center gap-1.5 text-[var(--muted-foreground)]">
+            Stock:
+            <select id="stockSelect" class="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)]"></select>
+          </label>
+          <label class="flex items-center gap-1.5 text-[var(--muted-foreground)]">
+            Structure:
+            <select id="stratSelect" class="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)]">
+              <option value="hedged" selected>Hedged Short Straddle (Iron Butterfly)</option>
+              <option value="wider">Wider-Wing Iron Butterfly</option>
+              <option value="naked">Naked Short Straddle (Comparison Only)</option>
+            </select>
+          </label>
+          <label class="flex items-center gap-1.5 text-[var(--muted-foreground)]">
+            Hedge Wing:
+            <select id="wingSelect" class="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)]">
+              <option value="20">~20 Delta (Tight)</option>
+              <option value="15" selected>~15 Delta (Recommended)</option>
+              <option value="10">~10 Delta (Balanced)</option>
+              <option value="5">~5 Delta (Wide)</option>
+            </select>
+          </label>
+          <label class="flex items-center gap-1.5 text-[var(--muted-foreground)]">
+            Lots:
+            <input id="lotsInput" type="number" min="1" max="50" value="1" class="w-14 rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-xs font-mono text-[var(--foreground)]" />
+          </label>
+        </div>
+      </div>
+
+      <!-- 8 Performance Cards -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+        <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-2.5">
+          <div class="text-[11px] text-[var(--muted-foreground)]">Max Profit (Net)</div>
+          <div id="cardMaxProfit" class="text-sm font-bold font-mono tabular-nums text-[var(--success)] mt-0.5"></div>
+        </div>
+        <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-2.5">
+          <div class="text-[11px] text-[var(--muted-foreground)]">Max Loss</div>
+          <div id="cardMaxLoss" class="text-sm font-bold font-mono tabular-nums text-[var(--error)] mt-0.5"></div>
+        </div>
+        <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-2.5">
+          <div class="text-[11px] text-[var(--muted-foreground)]">Projected BSM P&amp;L</div>
+          <div id="cardProjPnl" class="text-sm font-bold font-mono tabular-nums mt-0.5"></div>
+        </div>
+        <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-2.5">
+          <div class="text-[11px] text-[var(--muted-foreground)]">Lower Breakeven</div>
+          <div id="cardLbe" class="text-sm font-bold font-mono tabular-nums mt-0.5"></div>
+        </div>
+        <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-2.5">
+          <div class="text-[11px] text-[var(--muted-foreground)]">Upper Breakeven</div>
+          <div id="cardUbe" class="text-sm font-bold font-mono tabular-nums mt-0.5"></div>
+        </div>
+        <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-2.5">
+          <div class="text-[11px] text-[var(--muted-foreground)]">Prob. of Profit</div>
+          <div id="cardPop" class="text-sm font-bold font-mono tabular-nums text-[var(--primary)] mt-0.5"></div>
+        </div>
+        <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-2.5">
+          <div class="text-[11px] text-[var(--muted-foreground)]">Est. Margin Req</div>
+          <div id="cardMargin" class="text-sm font-bold font-mono tabular-nums mt-0.5"></div>
+        </div>
+        <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-2.5">
+          <div class="text-[11px] text-[var(--muted-foreground)]">Est. Return on Margin</div>
+          <div id="cardRom" class="text-sm font-bold font-mono tabular-nums text-[var(--success)] mt-0.5"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Grid: Payoff Chart + Trade Execution / Live Override -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <!-- Payoff Chart -->
+      <div class="lg:col-span-8 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold">Payoff Diagram — Expiry vs. Pre-Expiry BSM Projection</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Solid line = Expiry payoff (net of charges) &middot; Dashed line = Pre-expiry theoretical BSM MTM (r=6.5%)</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-4 text-xs">
+            <label class="flex items-center gap-2 text-[var(--muted-foreground)]">
+              Sim DTE: <span id="dteVal" class="font-mono font-semibold text-[var(--foreground)]">20d</span>
+              <input id="dteSlider" type="range" min="1" max="33" value="20" class="w-24 accent-[var(--primary)]" />
+            </label>
+            <label class="flex items-center gap-2 text-[var(--muted-foreground)]">
+              IV Shift: <span id="ivShiftVal" class="font-mono font-semibold text-[var(--foreground)]">0%</span>
+              <input id="ivShiftSlider" type="range" min="-8" max="12" step="1" value="0" class="w-24 accent-[var(--primary)]" />
+            </label>
+          </div>
+        </div>
+
+        <div class="w-full h-[340px] relative">
+          <canvas id="payoffCanvas" class="w-full h-full block"></canvas>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)] text-xs text-[var(--muted-foreground)]">
+          <div class="flex flex-wrap items-center gap-3">
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-[var(--success)] inline-block"></span> Profit Zone</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-[var(--error)] inline-block"></span> Loss Zone</span>
+            <span>&plusmn;1 SD Move: <strong id="sd1Range" class="font-mono text-[var(--foreground)]"></strong></span>
+            <span>&plusmn;2 SD Move: <strong id="sd2Range" class="font-mono text-[var(--foreground)]"></strong></span>
+          </div>
+          <div class="font-mono" id="chargesSummary"></div>
+        </div>
+      </div>
+
+      <!-- Trade Execution Panel & Live Quote Override -->
+      <div class="lg:col-span-4 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3 flex flex-col justify-between">
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold">Trade Execution Panel (Editable LTPs)</h2>
+            <button id="resetQuotesBtn" type="button" class="text-xs px-2 py-1 rounded border border-[var(--border)] hover:bg-[var(--background)]">Reset Model</button>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)]">Paste live NSE / broker LTPs below to override BSM model prices.</p>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs">
+              <thead>
+                <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)] text-left">
+                  <th class="py-1.5">Leg</th>
+                  <th class="py-1.5">Action</th>
+                  <th class="py-1.5">Strike</th>
+                  <th class="py-1.5">LTP (₹)</th>
+                  <th class="py-1.5 text-right">Qty</th>
+                </tr>
+              </thead>
+              <tbody id="legsTableBody" class="divide-y divide-[var(--border)] font-mono"></tbody>
+            </table>
+          </div>
+
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 space-y-1.5 text-xs">
+            <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">Gross Credit / sh</span><span id="sumGross" class="font-mono font-semibold"></span></div>
+            <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">Hedge Cost / sh</span><span id="sumHedge" class="font-mono font-semibold"></span></div>
+            <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">Net Credit / sh</span><span id="sumNet" class="font-mono font-bold text-[var(--success)]"></span></div>
+            <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">Est. Brokerage + STT + GST + Stamp</span><span id="sumCharges" class="font-mono text-[var(--warning)]"></span></div>
+            <div class="flex justify-between pt-1 border-t border-[var(--border)]"><span class="font-semibold">Volatility Profile</span><span id="sumVol" class="font-mono"></span></div>
+          </div>
+        </div>
+
+        <!-- Physical Settlement Warning -->
+        <div class="rounded-lg border border-[var(--error)]/40 bg-[var(--error)]/10 p-3 text-xs space-y-1">
+          <div class="font-bold text-[var(--error)]">Physical Settlement Deadline (NSE Rule)</div>
+          <p class="text-[var(--muted-foreground)] leading-snug">
+            Delivery margin ramps from <strong>E-4 (10%)</strong> to <strong>E (100%)</strong> of notional value.
+            Square off all short stock options by <strong>22–23 Dec 2026</strong> (before E-4 for 29 Dec expiry).
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Grid: Movement Simulator & Capital Sizing -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <!-- Stock Movement Simulator -->
+      <div class="lg:col-span-7 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
+        <div>
+          <h2 class="text-sm font-bold">Stock Movement Simulator (&plusmn;0.5% to &plusmn;3.0%)</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">Theoretical BSM pre-expiry MTM P&amp;L and portfolio Greeks at <span id="simDteLabel" class="font-mono">20 DTE</span>, r = 6.5%.</p>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs">
+            <thead>
+              <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)] text-right">
+                <th class="py-1.5 text-left">Move</th>
+                <th class="py-1.5">Spot (₹)</th>
+                <th class="py-1.5">ATM CE &Delta;</th>
+                <th class="py-1.5">ATM PE &Delta;</th>
+                <th class="py-1.5">Est. P&amp;L (₹)</th>
+                <th class="py-1.5">Net &Delta;</th>
+                <th class="py-1.5">Theta/d (₹)</th>
+                <th class="py-1.5">Vega (₹)</th>
+              </tr>
+            </thead>
+            <tbody id="simTableBody" class="divide-y divide-[var(--border)] font-mono tabular-nums text-right"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Capital & Position Sizing -->
+      <div class="lg:col-span-5 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
+        <div>
+          <h2 class="text-sm font-bold">Capital &amp; Position Sizing (1% Planned / 2% Max Risk)</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">Evaluates affordable lots for <span id="capStockLabel" class="font-semibold text-[var(--foreground)]"></span> using defined-risk max loss &amp; est. margin.</p>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs">
+            <thead>
+              <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)] text-right">
+                <th class="py-1.5 text-left">Capital</th>
+                <th class="py-1.5">Lots</th>
+                <th class="py-1.5">Margin (₹)</th>
+                <th class="py-1.5">Max Loss (₹)</th>
+                <th class="py-1.5">Risk %</th>
+                <th class="py-1.5">Reserve (₹)</th>
+              </tr>
+            </thead>
+            <tbody id="capTableBody" class="divide-y divide-[var(--border)] font-mono tabular-nums text-right"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    // Verified workspace CSV volatility data (through 2026-11-08) + RELIANCE delayed web-grounded option chain (29 Dec 2026)
+    const STOCKS = [
+      { sym: "CIPLA", name: "Cipla Ltd.", spot: 1405.8, chg: -0.37, lot: 425, step: 20, hv10: 10.75, hv20: 12.34, hv30: 15.02, hv60: 14.63, atrPct: 1.98, gaps30: 2, ivAssumed: 15.0, source: "csv_bsm", note: "Lowest HV20 (12.3%) in Nifty 50; model BSM prices from HV" },
+      { sym: "SUNPHARMA", name: "Sun Pharma Inds.", spot: 1915.0, chg: 2.96, lot: 350, step: 20, hv10: 19.34, hv20: 17.94, hv30: 19.59, hv60: 19.56, atrPct: 2.44, gaps30: 0, ivAssumed: 20.0, source: "csv_bsm", note: "0 gaps >1% in last 30 sessions; defensive pharma" },
+      { sym: "SBILIFE", name: "SBI Life Insurance", spot: 1764.2, chg: -1.11, lot: 375, step: 20, hv10: 21.17, hv20: 19.25, hv30: 21.26, hv60: 22.51, atrPct: 2.39, gaps30: 3, ivAssumed: 21.0, source: "csv_bsm", note: "Moderate HV20 (19.3%); verify option spread before entry" },
+      { sym: "LT", name: "Larsen & Toubro", spot: 4110.0, chg: -0.19, lot: 175, step: 50, hv10: 21.04, hv20: 20.53, hv30: 23.34, hv60: 20.05, atrPct: 2.15, gaps30: 2, ivAssumed: 22.0, source: "csv_bsm", note: "Liquid cap-goods heavyweight; HV20 20.5%" },
+      { sym: "POWERGRID", name: "Power Grid Corp.", spot: 261.35, chg: 0.56, lot: 1900, step: 5, hv10: 27.16, hv20: 20.95, hv30: 24.36, hv60: 21.86, atrPct: 2.64, gaps30: 4, ivAssumed: 22.5, source: "csv_bsm", note: "Utility PSU; tight ₹5 strike increments" },
+      { sym: "ITC", name: "ITC Ltd.", spot: 283.45, chg: 0.11, lot: 1725, step: 5, hv10: 18.76, hv20: 21.05, hv30: 30.12, hv60: 27.0, atrPct: 2.27, gaps30: 3, ivAssumed: 22.0, source: "csv_bsm", note: "High cash volume (188L/day); Verify Dec 2026 lot size 1725" },
+      { sym: "GRASIM", name: "Grasim Industries", spot: 3207.2, chg: -0.61, lot: 250, step: 50, hv10: 22.4, hv20: 21.07, hv30: 23.81, hv60: 21.24, atrPct: 2.07, gaps30: 2, ivAssumed: 22.5, source: "csv_bsm", note: "Lower cash volume (4.6L/day) — check option bid-ask spread" },
+      { sym: "NTPC", name: "NTPC Ltd.", spot: 322.7, chg: -0.23, lot: 1500, step: 5, hv10: 23.05, hv20: 22.08, hv30: 22.67, hv60: 18.58, atrPct: 2.6, gaps30: 1, ivAssumed: 23.0, source: "csv_bsm", note: "Low gap frequency (1/30d); liquid PSU" },
+      { sym: "SBIN", name: "State Bank of India", spot: 1016.0, chg: -0.25, lot: 750, step: 10, hv10: 26.0, hv20: 22.15, hv30: 20.93, hv60: 19.4, atrPct: 2.17, gaps30: 2, ivAssumed: 23.5, source: "csv_bsm", note: "Very high F&O liquidity; tight spreads" },
+      { sym: "ONGC", name: "ONGC Ltd.", spot: 234.8, chg: 1.31, lot: 2250, step: 5, hv10: 29.5, hv20: 22.55, hv30: 22.37, hv60: 19.01, atrPct: 2.04, gaps30: 1, ivAssumed: 23.5, source: "csv_bsm", note: "Crude oil sensitivity; 1 gap >1% in 30d" },
+      { sym: "RELIANCE", name: "Reliance Industries", spot: 1378.0, chg: 0.30, lot: 500, step: 10, hv10: 58.75, hv20: 43.81, hv30: 39.25, hv60: 30.36, atrPct: 2.61, gaps30: 2, ivAssumed: 24.0, source: "delayed_web",
+        webChain: { atm: 1380, ceLtp: 42.30, peLtp: 40.50, ceHedgeStrike: 1450, ceHedgeLtp: 16.05, peHedgeStrike: 1310, peHedgeLtp: 14.80 },
+        note: "Delayed NSE/web-grounded 29 Dec 2026 sample (1380 CE ₹42.30, PE ₹40.50). Caution: HV20 > IV." }
+    ];
+
+    const R_RATE = 0.065;
+    const BASE_DTE = 33; // Nov 26 -> Dec 29, 2026
+
+    function normCdf(x) {
+      const a1 = 0.254829592, a2 = -0.284496736, a3 = 1.421413741, a4 = -1.453152027, a5 = 1.061405429, p = 0.3275911;
+      const sign = x < 0 ? -1 : 1;
+      x = Math.abs(x) / Math.sqrt(2);
+      const t = 1 / (1 + p * x);
+      const y = 1 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * Math.exp(-x * x);
+      return 0.5 * (1 + sign * y);
+    }
+    function normPdf(x) { return Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI); }
+
+    function bsm(S, K, T, r, sigma, type) {
+      if (T <= 0.0001) {
+        const intrinsic = type === 'C' ? Math.max(0, S - K) : Math.max(0, K - S);
+        return { price: intrinsic, delta: type === 'C' ? (S > K ? 1 : 0) : (S < K ? -1 : 0), gamma: 0, theta: 0, vega: 0 };
+      }
+      const sqrtT = Math.sqrt(T);
+      const d1 = (Math.log(S / K) + (r + 0.5 * sigma * sigma) * T) / (sigma * sqrtT);
+      const d2 = d1 - sigma * sqrtT;
+      const df = Math.exp(-r * T);
+      const price = type === 'C' ? S * normCdf(d1) - K * df * normCdf(d2) : K * df * normCdf(-d2) - S * normCdf(-d1);
+      const delta = type === 'C' ? normCdf(d1) : normCdf(d1) - 1;
+      const gamma = normPdf(d1) / (S * sigma * sqrtT);
+      const thetaAnnual = type === 'C'
+        ? -(S * normPdf(d1) * sigma) / (2 * sqrtT) - r * K * df * normCdf(d2)
+        : -(S * normPdf(d1) * sigma) / (2 * sqrtT) + r * K * df * normCdf(-d2);
+      const theta = thetaAnnual / 365;
+      const vega = (S * normPdf(d1) * sqrtT) / 100;
+      return { price, delta, gamma, theta, vega };
+    }
+
+    function roundToStep(val, step) { return Math.round(val / step) * step; }
+
+    function calcCharges(legs, lotSize, lots) {
+      // NSE 2026 Stock Options rates: Brokerage ₹20/order, STT 0.15% sell premium, NSE txn 0.04%, SEBI 0.0001%, Stamp 0.003% buy, GST 18% on (brok + txn + sebi)
+      const qty = lotSize * lots;
+      let brok = 0, stt = 0, txn = 0, sebi = 0, stamp = 0;
+      legs.forEach(l => {
+        const val = l.ltp * qty;
+        brok += 20;
+        if (l.action === 'SELL') stt += val * 0.0015;
+        else stamp += val * 0.00003;
+        txn += val * 0.0004;
+        sebi += val * 0.000001;
+      });
+      const gst = (brok + txn + sebi) * 0.18;
+      return Math.round(brok + stt + txn + sebi + stamp + gst);
+    }
+
+    const fmtINR = (v) => {
+      const sign = v < 0 ? '-' : '';
+      return sign + '₹' + Math.abs(Math.round(v)).toLocaleString('en-IN');
+    };
+
+    let currentStock = STOCKS[0];
+    let customLegs = null;
+
+    function buildDefaultLegs() {
+      const s = currentStock;
+      const strat = document.getElementById('stratSelect').value;
+      const wingDelta = parseInt(document.getElementById('wingSelect').value, 10);
+      const T = BASE_DTE / 365;
+      const sigma = s.ivAssumed / 100;
+      const atm = s.webChain ? s.webChain.atm : roundToStep(s.spot, s.step);
+
+      // Wing width multiplier by target delta (approx z-score: 20Δ~0.84, 15Δ~1.04, 10Δ~1.28, 5Δ~1.64)
+      const zMap = { 20: 0.85, 15: 1.05, 10: 1.30, 5: 1.65 };
+      let z = zMap[wingDelta] || 1.05;
+      if (strat === 'wider') z += 0.35;
+
+      const wingDist = Math.max(s.step * 2, roundToStep(s.spot * sigma * Math.sqrt(T) * z, s.step));
+      const ceHedgeK = s.webChain && wingDelta === 15 && strat === 'hedged' ? s.webChain.ceHedgeStrike : atm + wingDist;
+      const peHedgeK = s.webChain && wingDelta === 15 && strat === 'hedged' ? s.webChain.peHedgeStrike : Math.max(s.step, atm - wingDist);
+
+      const ceAtmLtp = s.webChain ? s.webChain.ceLtp : +bsm(s.spot, atm, T, R_RATE, sigma, 'C').price.toFixed(2);
+      const peAtmLtp = s.webChain ? s.webChain.peLtp : +bsm(s.spot, atm, T, R_RATE, sigma, 'P').price.toFixed(2);
+      const ceHedgeLtp = (s.webChain && wingDelta === 15 && strat === 'hedged')
+        ? s.webChain.ceHedgeLtp
+        : +bsm(s.spot, ceHedgeK, T, R_RATE, sigma * 1.04, 'C').price.toFixed(2);
+      const peHedgeLtp = (s.webChain && wingDelta === 15 && strat === 'hedged')
+        ? s.webChain.peHedgeLtp
+        : +bsm(s.spot, peHedgeK, T, R_RATE, sigma * 1.08, 'P').price.toFixed(2);
+
+      const legs = [
+        { label: 'ATM Call', type: 'C', action: 'SELL', strike: atm, ltp: ceAtmLtp },
+        { label: 'ATM Put', type: 'P', action: 'SELL', strike: atm, ltp: peAtmLtp }
+      ];
+      if (strat !== 'naked') {
+        legs.push({ label: 'Call Hedge', type: 'C', action: 'BUY', strike: ceHedgeK, ltp: ceHedgeLtp });
+        legs.push({ label: 'Put Hedge', type: 'P', action: 'BUY', strike: peHedgeK, ltp: peHedgeLtp });
+      }
+      customLegs = legs;
+    }
+
+    function expiryPayoffAt(price, legs, qty, charges) {
+      let pnl = 0;
+      legs.forEach(l => {
+        const intr = l.type === 'C' ? Math.max(0, price - l.strike) : Math.max(0, l.strike - price);
+        pnl += l.action === 'SELL' ? (l.ltp - intr) * qty : (intr - l.ltp) * qty;
+      });
+      return pnl - charges;
+    }
+
+    function bsmPayoffAt(price, legs, qty, T, sigma, charges) {
+      let pnl = 0;
+      let d = 0, g = 0, th = 0, v = 0;
+      legs.forEach(l => {
+        const res = bsm(price, l.strike, T, R_RATE, sigma, l.type);
+        const mult = l.action === 'SELL' ? -1 : 1;
+        pnl += mult * (res.price - l.ltp) * qty;
+        d += mult * res.delta * qty;
+        g += mult * res.gamma * qty;
+        th += mult * res.theta * qty;
+        v += mult * res.vega * qty;
+      });
+      return { pnl: pnl - charges, delta: d, gamma: g, theta: th, vega: v };
+    }
+
+    function renderAll() {
+      const s = currentStock;
+      const lots = Math.max(1, parseInt(document.getElementById('lotsInput').value || '1', 10));
+      const qty = s.lot * lots;
+      const dte = parseInt(document.getElementById('dteSlider').value, 10);
+      const ivShift = parseInt(document.getElementById('ivShiftSlider').value, 10);
+      const strat = document.getElementById('stratSelect').value;
+
+      document.getElementById('dteVal').textContent = dte + 'd';
+      document.getElementById('ivShiftVal').textContent = (ivShift >= 0 ? '+' : '') + ivShift + '%';
+      document.getElementById('simDteLabel').textContent = dte + ' DTE';
+      document.getElementById('capStockLabel').textContent = `${s.sym} (Lot ${s.lot})`;
+
+      // Header
+      document.getElementById('hdrName').textContent = s.name;
+      document.getElementById('hdrTicker').textContent = s.sym;
+      const badge = document.getElementById('hdrBadge');
+      if (s.source === 'delayed_web') {
+        badge.textContent = 'DELAYED NSE WEB SNAPSHOT (29 DEC)';
+        badge.className = 'px-2 py-0.5 text-xs rounded font-medium bg-[var(--success)]/15 text-[var(--success)]';
+      } else {
+        badge.textContent = 'MODEL BSM ESTIMATE (NOV 8 HV20)';
+        badge.className = 'px-2 py-0.5 text-xs rounded font-medium bg-[var(--warning)]/15 text-[var(--warning)]';
+      }
+      document.getElementById('hdrSpot').textContent = '₹' + s.spot.toLocaleString('en-IN');
+      const chgEl = document.getElementById('hdrChg');
+      chgEl.textContent = (s.chg >= 0 ? '+' : '') + s.chg.toFixed(2) + '%';
+      chgEl.className = 'font-mono ' + (s.chg >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]');
+      document.getElementById('hdrAtm').textContent = '₹' + customLegs[0].strike;
+      document.getElementById('hdrLot').textContent = s.lot + ' sh';
+      document.getElementById('hdrStrat').textContent = strat === 'naked' ? 'Naked Short Straddle' : (strat === 'wider' ? 'Wider Iron Butterfly' : 'Iron Butterfly (Hedged)');
+
+      // Legs Table
+      const tbody = document.getElementById('legsTableBody');
+      tbody.innerHTML = '';
+      customLegs.forEach((l, idx) => {
+        const tr = document.createElement('tr');
+        const actCls = l.action === 'SELL' ? 'text-[var(--error)]' : 'text-[var(--success)]';
+        tr.innerHTML = `
+          <td class="py-1.5 font-sans">${l.label}</td>
+          <td class="py-1.5 font-bold ${actCls}">${l.action}</td>
+          <td class="py-1.5">₹${l.strike}</td>
+          <td class="py-1.5"><input data-idx="${idx}" type="number" step="0.05" min="0.05" value="${l.ltp}" class="leg-ltp w-20 rounded border border-[var(--border)] bg-[var(--background)] px-1.5 py-0.5 text-xs font-mono" /></td>
+          <td class="py-1.5 text-right">${qty}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+      document.querySelectorAll('.leg-ltp').forEach(inp => {
+        inp.addEventListener('change', (e) => {
+          const i = parseInt(e.target.dataset.idx, 10);
+          customLegs[i].ltp = Math.max(0.05, parseFloat(e.target.value) || 0.05);
+          renderAll();
+        });
+      });
+
+      const grossCreditSh = customLegs.filter(l => l.action === 'SELL').reduce((a, b) => a + b.ltp, 0);
+      const hedgeCostSh = customLegs.filter(l => l.action === 'BUY').reduce((a, b) => a + b.ltp, 0);
+      const netCreditSh = grossCreditSh - hedgeCostSh;
+      const charges = calcCharges(customLegs, s.lot, lots);
+
+      const atmK = customLegs[0].strike;
+      const lbe = +(atmK - netCreditSh + charges / qty).toFixed(2);
+      const ube = +(atmK + netCreditSh - charges / qty).toFixed(2);
+      const maxProfit = netCreditSh * qty - charges;
+
+      let maxLossStr = 'Unlimited (Upside)';
+      let maxLossVal = Infinity;
+      if (strat !== 'naked') {
+        const ceWing = customLegs[2].strike - atmK;
+        const peWing = atmK - customLegs[3].strike;
+        const worstWing = Math.max(ceWing, peWing);
+        maxLossVal = Math.max(0, (worstWing - netCreditSh) * qty + charges);
+        maxLossStr = fmtINR(-maxLossVal);
+      }
+
+      // Margin estimate: ~20% notional for naked, maxLoss + 25% buffer (min 35k/lot) for hedged
+      const estMargin = strat === 'naked'
+        ? Math.round(s.spot * qty * 0.21)
+        : Math.round(Math.max(maxLossVal * 1.15, s.spot * qty * 0.075));
+
+      const T_full = BASE_DTE / 365;
+      const sigma = Math.max(0.05, (s.ivAssumed + ivShift) / 100);
+      const sd1 = s.spot * (s.ivAssumed / 100) * Math.sqrt(T_full);
+      const sd2 = sd1 * 2;
+      const zUp = Math.log(ube / s.spot) / ((s.ivAssumed / 100) * Math.sqrt(T_full));
+      const zDn = Math.log(lbe / s.spot) / ((s.ivAssumed / 100) * Math.sqrt(T_full));
+      const pop = Math.max(5, Math.min(95, (normCdf(zUp) - normCdf(zDn)) * 100));
+
+      const T_sim = dte / 365;
+      const projNow = bsmPayoffAt(s.spot, customLegs, qty, T_sim, sigma, charges);
+
+      document.getElementById('cardMaxProfit').textContent = fmtINR(maxProfit);
+      document.getElementById('cardMaxLoss').textContent = maxLossStr;
+      const projEl = document.getElementById('cardProjPnl');
+      projEl.textContent = fmtINR(projNow.pnl);
+      projEl.className = 'text-sm font-bold font-mono tabular-nums mt-0.5 ' + (projNow.pnl >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]');
+      document.getElementById('cardLbe').textContent = '₹' + lbe.toLocaleString('en-IN');
+      document.getElementById('cardUbe').textContent = '₹' + ube.toLocaleString('en-IN');
+      document.getElementById('cardPop').textContent = pop.toFixed(1) + '%';
+      document.getElementById('cardMargin').textContent = fmtINR(estMargin);
+      document.getElementById('cardRom').textContent = ((maxProfit / estMargin) * 100).toFixed(2) + '%';
+
+      document.getElementById('sumGross').textContent = '₹' + grossCreditSh.toFixed(2);
+      document.getElementById('sumHedge').textContent = '₹' + hedgeCostSh.toFixed(2);
+      document.getElementById('sumNet').textContent = '₹' + netCreditSh.toFixed(2) + ` (${fmtINR(netCreditSh * qty)})`;
+      document.getElementById('sumCharges').textContent = fmtINR(charges);
+      document.getElementById('sumVol').textContent = `HV20 ${s.hv20}% | IV ${s.ivAssumed}% | ATR ${s.atrPct}%`;
+      document.getElementById('sd1Range').textContent = `₹${Math.round(s.spot - sd1)} – ₹${Math.round(s.spot + sd1)}`;
+      document.getElementById('sd2Range').textContent = `₹${Math.round(s.spot - sd2)} – ₹${Math.round(s.spot + sd2)}`;
+      document.getElementById('chargesSummary').textContent = `Charges (${lots} lot): ${fmtINR(charges)}`;
+
+      // Stock Movement Simulator
+      const moves = [-3, -2, -1.5, -1, -0.5, 0.5, 1, 1.5, 2, 3];
+      const simBody = document.getElementById('simTableBody');
+      simBody.innerHTML = '';
+      const baseCe = bsm(s.spot, customLegs[0].strike, T_sim, R_RATE, sigma, 'C').price;
+      const basePe = bsm(s.spot, customLegs[1].strike, T_sim, R_RATE, sigma, 'P').price;
+      moves.forEach(m => {
+        const newS = s.spot * (1 + m / 100);
+        const sim = bsmPayoffAt(newS, customLegs, qty, T_sim, sigma, charges);
+        const ceChg = bsm(newS, customLegs[0].strike, T_sim, R_RATE, sigma, 'C').price - baseCe;
+        const peChg = bsm(newS, customLegs[1].strike, T_sim, R_RATE, sigma, 'P').price - basePe;
+        const pCls = sim.pnl >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]';
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="py-1.5 text-left font-semibold ${m >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]'}">${m > 0 ? '+' : ''}${m.toFixed(1)}%</td>
+          <td class="py-1.5">₹${newS.toFixed(1)}</td>
+          <td class="py-1.5">${ceChg >= 0 ? '+' : ''}${ceChg.toFixed(1)}</td>
+          <td class="py-1.5">${peChg >= 0 ? '+' : ''}${peChg.toFixed(1)}</td>
+          <td class="py-1.5 font-bold ${pCls}">${fmtINR(sim.pnl)}</td>
+          <td class="py-1.5">${sim.delta.toFixed(0)}</td>
+          <td class="py-1.5 text-[var(--success)]">${sim.theta >= 0 ? '+' : ''}${Math.round(sim.theta)}</td>
+          <td class="py-1.5">${Math.round(sim.vega)}</td>
+        `;
+        simBody.appendChild(tr);
+      });
+
+      // Capital & Position Sizing
+      const caps = [50000, 100000, 200000, 500000, 1000000];
+      const capBody = document.getElementById('capTableBody');
+      capBody.innerHTML = '';
+      const margin1Lot = estMargin / lots;
+      const loss1Lot = strat === 'naked' ? Infinity : maxLossVal / lots;
+      caps.forEach(c => {
+        const maxRiskAllowed = c * 0.02; // 2% absolute ceiling
+        let affLots = Math.floor(c / margin1Lot);
+        if (strat !== 'naked' && loss1Lot > 0) {
+          affLots = Math.min(affLots, Math.floor(maxRiskAllowed / loss1Lot));
+        } else if (strat === 'naked') {
+          affLots = 0; // Never recommend naked on small retail accounts
+        }
+        const usedMargin = affLots * margin1Lot;
+        const ml = affLots * (strat === 'naked' ? 0 : loss1Lot);
+        const rPct = (ml / c) * 100;
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="py-1.5 text-left font-semibold">${fmtINR(c)}</td>
+          <td class="py-1.5 font-bold">${affLots === 0 ? '<span class="text-[var(--error)]">0 (Skip)</span>' : affLots}</td>
+          <td class="py-1.5">${fmtINR(usedMargin)}</td>
+          <td class="py-1.5 text-[var(--error)]">${strat === 'naked' ? 'Unlim.' : fmtINR(ml)}</td>
+          <td class="py-1.5">${strat === 'naked' ? '—' : rPct.toFixed(1) + '%'}</td>
+          <td class="py-1.5 text-[var(--muted-foreground)]">${fmtINR(c - usedMargin)}</td>
+        `;
+        capBody.appendChild(tr);
+      });
+
+      drawPayoffChart(s, qty, charges, lbe, ube, sd1, sd2, T_sim, sigma);
+    }
+
+    function drawPayoffChart(s, qty, charges, lbe, ube, sd1, sd2, T_sim, sigma) {
+      const canvas = document.getElementById('payoffCanvas');
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.parentElement.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      const cs = getComputedStyle(document.documentElement);
+      const cFg = cs.getPropertyValue('--foreground').trim() || '#e2e8f0';
+      const cMuted = cs.getPropertyValue('--muted-foreground').trim() || '#94a3b8';
+      const cBorder = cs.getPropertyValue('--border').trim() || '#334155';
+      const cSuccess = cs.getPropertyValue('--success').trim() || '#10b981';
+      const cError = cs.getPropertyValue('--error').trim() || '#ef4444';
+      const cPrimary = cs.getPropertyValue('--primary').trim() || '#6366f1';
+
+      const W = rect.width, H = rect.height;
+      ctx.clearRect(0, 0, W, H);
+
+      const padL = 64, padR = 20, padT = 20, padB = 34;
+      const pw = W - padL - padR, ph = H - padT - padB;
+
+      const span = Math.max(sd2 * 1.15, s.spot * 0.14);
+      const minX = s.spot - span, maxX = s.spot + span;
+      const N = 120;
+      const xs = [], expYs = [], bsmYs = [];
+      let minY = 0, maxY = 0;
+
+      for (let i = 0; i <= N; i++) {
+        const px = minX + (i / N) * (maxX - minX);
+        const ey = expiryPayoffAt(px, customLegs, qty, charges);
+        const by = bsmPayoffAt(px, customLegs, qty, T_sim, sigma, charges).pnl;
+        xs.push(px); expYs.push(ey); bsmYs.push(by);
+        minY = Math.min(minY, ey, by);
+        maxY = Math.max(maxY, ey, by);
+      }
+      const padY = Math.max(1000, (maxY - minY) * 0.15);
+      minY -= padY; maxY += padY;
+
+      const xToPx = (x) => padL + ((x - minX) / (maxX - minX)) * pw;
+      const yToPx = (y) => padT + ((maxY - y) / (maxY - minY)) * ph;
+      const zeroY = yToPx(0);
+
+      // 1 SD shaded band
+      ctx.fillStyle = cPrimary + '14';
+      const x1L = Math.max(padL, xToPx(s.spot - sd1)), x1R = Math.min(W - padR, xToPx(s.spot + sd1));
+      ctx.fillRect(x1L, padT, x1R - x1L, ph);
+
+      // Zero line
+      ctx.strokeStyle = cBorder;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(padL, zeroY); ctx.lineTo(W - padR, zeroY); ctx.stroke();
+
+      // Green / Red fill under expiry curve
+      for (let i = 0; i < N; i++) {
+        const x1 = xToPx(xs[i]), x2 = xToPx(xs[i + 1]);
+        const y1 = yToPx(expYs[i]), y2 = yToPx(expYs[i + 1]);
+        ctx.fillStyle = (expYs[i] + expYs[i + 1]) >= 0 ? cSuccess + '28' : cError + '28';
+        ctx.beginPath();
+        ctx.moveTo(x1, zeroY); ctx.lineTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x2, zeroY);
+        ctx.closePath(); ctx.fill();
+      }
+
+      // Expiry Curve (Solid)
+      ctx.strokeStyle = cSuccess;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      xs.forEach((x, i) => {
+        const px = xToPx(x), py = yToPx(expYs[i]);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+
+      // BSM Projected Curve (Dashed)
+      ctx.strokeStyle = cPrimary;
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      xs.forEach((x, i) => {
+        const px = xToPx(x), py = yToPx(bsmYs[i]);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Spot & Breakeven markers
+      const drawVLine = (val, color, label) => {
+        if (val < minX || val > maxX) return;
+        const px = xToPx(val);
+        ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(px, padT); ctx.lineTo(px, H - padB); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = color; ctx.font = '10px monospace'; ctx.textAlign = 'center';
+        ctx.fillText(label, px, padT + 10);
+      };
+      drawVLine(s.spot, cFg, 'Spot ' + Math.round(s.spot));
+      drawVLine(lbe, cError, 'LBE ' + Math.round(lbe));
+      drawVLine(ube, cError, 'UBE ' + Math.round(ube));
+
+      // Y-axis labels
+      ctx.fillStyle = cMuted; ctx.font = '10px monospace'; ctx.textAlign = 'right';
+      [minY, 0, maxY].forEach(yv => {
+        ctx.fillText(fmtINR(yv), padL - 6, yToPx(yv) + 3);
+      });
+
+      // X-axis labels
+      ctx.textAlign = 'center';
+      for (let k = 0; k <= 4; k++) {
+        const xv = minX + (k / 4) * (maxX - minX);
+        ctx.fillText('₹' + Math.round(xv), xToPx(xv), H - 10);
+      }
+    }
+
+    // Init
+    const sel = document.getElementById('stockSelect');
+    STOCKS.forEach((s, i) => {
+      const opt = document.createElement('option');
+      opt.value = i;
+      opt.textContent = `${s.sym} (HV20: ${s.hv20}%${s.source === 'delayed_web' ? ' ★ Delayed Web' : ''})`;
+      sel.appendChild(opt);
+    });
+    sel.addEventListener('change', (e) => { currentStock = STOCKS[parseInt(e.target.value, 10)]; buildDefaultLegs(); renderAll(); });
+    ['stratSelect', 'wingSelect'].forEach(id => document.getElementById(id).addEventListener('change', () => { buildDefaultLegs(); renderAll(); }));
+    ['lotsInput', 'dteSlider', 'ivShiftSlider'].forEach(id => document.getElementById(id).addEventListener('input', renderAll));
+    document.getElementById('resetQuotesBtn').addEventListener('click', () => { buildDefaultLegs(); renderAll(); });
+    window.addEventListener('resize', renderAll);
+    window.addEventListener('themechange', renderAll);
+
+    buildDefaultLegs();
+    renderAll();
+  </script>
+</body>
+</html>
