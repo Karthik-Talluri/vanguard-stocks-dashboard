@@ -7,6 +7,7 @@ import {
   ShortStraddleScanResponse,
   OptionContractReference,
 } from "../utils/api";
+import CompanyOptionsAnalysis from "./CompanyOptionsAnalysis";
 
 export default function OptionsView() {
   const [data, setData] = useState<ShortStraddleScanResponse | null>(null);
@@ -21,8 +22,9 @@ export default function OptionsView() {
   const [minPremium, setMinPremium] = useState<string>("");
   const [minOi, setMinOi] = useState<string>("");
 
-  // Details modal
+  // Details modal & Company-specific Analysis View
   const [detailOpp, setDetailOpp] = useState<ShortStraddleOpportunity | null>(null);
+  const [selectedCompanyTicker, setSelectedCompanyTicker] = useState<string | null>(null);
 
   // Research / Paper Short Straddle Calculator (when entering live quotes manually)
   const [calcTicker, setCalcTicker] = useState<string>("CIPLA");
@@ -108,6 +110,14 @@ export default function OptionsView() {
   const calcUpperBe = effectiveStrike + calcTotalPrem;
   const calcLowerBe = Math.max(0, effectiveStrike - calcTotalPrem);
 
+  const activeCompany = useMemo(
+    () =>
+      selectedCompanyTicker
+        ? data?.reference_contracts.find((c) => c.ticker === selectedCompanyTicker) || null
+        : null,
+    [selectedCompanyTicker, data]
+  );
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
       {/* Risk Warning Banner */}
@@ -131,6 +141,21 @@ export default function OptionsView() {
           significant SPAN + Exposure and E-4 physical delivery margin. Paper-trading &amp; research only — no real orders are placed.
         </span>
       </div>
+
+      {activeCompany && data ? (
+        <CompanyOptionsAnalysis
+          company={activeCompany}
+          allCompanies={data.reference_contracts}
+          availableExpiries={data.available_expiries}
+          selectedExpiry={selectedExpiry || data.selected_expiry}
+          onChangeExpiry={handleExpiryChange}
+          onSelectCompany={(c) => setSelectedCompanyTicker(c.ticker)}
+          onBack={() => setSelectedCompanyTicker(null)}
+          lastUpdatedFormatted={data.last_updated_formatted}
+          dataSource={data.data_source}
+        />
+      ) : (
+        <>
 
       {/* Header & Controls */}
       <div className="glass-panel" style={{ padding: "clamp(12px, 3vw, 16px)", display: "flex", flexDirection: "column", gap: "12px" }}>
@@ -552,8 +577,23 @@ export default function OptionsView() {
                   {filteredRefs.map((c) => (
                     <tr key={c.ticker} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
                       <td style={{ padding: "8px 6px", textAlign: "left" }}>
-                        <span style={{ fontWeight: "800", color: "var(--color-text-primary)" }}>{c.symbol}</span>{" "}
-                        <span style={{ fontSize: "11px", color: "var(--color-text-muted)" }}>{c.company_name}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCompanyTicker(c.ticker);
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }}
+                          style={{
+                            background: "transparent",
+                            border: "none",
+                            padding: 0,
+                            textAlign: "left",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <span style={{ fontWeight: "800", color: "var(--accent-ml)" }}>{c.symbol}</span>{" "}
+                          <span style={{ fontSize: "11px", color: "var(--color-text-muted)" }}>{c.company_name}</span>
+                        </button>
                       </td>
                       <td style={{ padding: "8px 6px", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
                         ₹{c.spot_price.toLocaleString("en-IN")}
@@ -568,8 +608,7 @@ export default function OptionsView() {
                         <button
                           type="button"
                           onClick={() => {
-                            setCalcTicker(c.ticker);
-                            setCalcStrike("");
+                            setSelectedCompanyTicker(c.ticker);
                             window.scrollTo({ top: 0, behavior: "smooth" });
                           }}
                           style={{
@@ -666,6 +705,8 @@ export default function OptionsView() {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );
