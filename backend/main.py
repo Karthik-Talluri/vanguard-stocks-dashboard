@@ -1669,4 +1669,20 @@ def sync_watchlist(req: WatchlistSyncRequest, response: Response = None):
     return {"success": True, **state}
 
 
+@app.get("/api/options/short-straddles")
+def get_options_short_straddles(
+    expiry_date: Optional[str] = None,
+    refresh: bool = False,
+    response: Response = None,
+):
+    """
+    Returns top 10 NIFTY 50 constituent short straddle opportunities when live option-chain data
+    is available, or an explicit unavailable status with verified NSE contract specs.
+    """
+    if response:
+        response.headers["Cache-Control"] = "public, max-age=60"
+    from options_service import get_short_straddle_opportunities
+    return get_short_straddle_opportunities(expiry_date=expiry_date, force_refresh=refresh)
+
+
 

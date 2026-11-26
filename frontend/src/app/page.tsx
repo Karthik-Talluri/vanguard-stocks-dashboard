@@ -33,6 +33,7 @@ import FuturesTradeModal from "../components/FuturesTradeModal";
 import MobileBottomNav, { MobileTab } from "../components/MobileBottomNav";
 import UserProfileView from "../components/UserProfileView";
 import WatchlistView from "../components/WatchlistView";
+import OptionsView from "../components/OptionsView";
 
 type ExploreSubView =
   | "opportunities"
@@ -270,6 +271,7 @@ export default function Home() {
     { id: "explore", label: "Explore" },
     { id: "watchlist", label: "Watchlist" },
     { id: "trade", label: "Trade" },
+    { id: "options", label: "Options" },
     { id: "portfolio", label: "Portfolio", badge: totalActivePositions > 0 ? totalActivePositions : undefined },
     { id: "account", label: "Account" },
   ];
@@ -471,6 +473,13 @@ export default function Home() {
             viewMode="trade"
             onSwitchView={(mode) => setNavTab(mode === "portfolio" ? "portfolio" : "trade")}
           />
+        </div>
+      )}
+
+      {/* VIEW: OPTIONS (NIFTY 50 Stock Options Short Straddles) */}
+      {navTab === "options" && (
+        <div className="animate-fade-in">
+          <OptionsView />
         </div>
       )}
 

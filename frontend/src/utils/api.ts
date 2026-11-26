@@ -1460,3 +1460,91 @@ export async function syncLiveData(): Promise<{ status: string; message: string;
   return res.json();
 }
 
+export interface ShortStraddleScoringFactors {
+  premium_yield_score: number;
+  iv_score: number;
+  liquidity_score: number;
+  spread_score: number;
+  margin_efficiency_score: number;
+}
+
+export interface ShortStraddleOpportunity {
+  ticker: string;
+  symbol: string;
+  company_name: string;
+  spot_price: number;
+  atm_strike: number;
+  expiry_date: string;
+  expiry_formatted: string;
+  lot_size: number;
+  ce_ltp: number;
+  pe_ltp: number;
+  total_premium: number;
+  max_profit: number;
+  max_loss_description: string;
+  upper_breakeven: number;
+  lower_breakeven: number;
+  required_margin: number | null;
+  iv: number | null;
+  ce_iv: number | null;
+  pe_iv: number | null;
+  ce_oi: number;
+  pe_oi: number;
+  total_oi: number;
+  ce_volume: number;
+  pe_volume: number;
+  total_volume: number;
+  bid_ask_spread_pct: number | null;
+  hv20: number | null;
+  score: number;
+  scoring_factors: ShortStraddleScoringFactors;
+}
+
+export interface OptionContractReference {
+  ticker: string;
+  symbol: string;
+  company_name: string;
+  spot_price: number;
+  change_pct: number;
+  lot_size: number;
+  expiry_date: string;
+  expiry_formatted: string;
+  notional_value: number;
+  hv20: number | null;
+  price_source: string;
+}
+
+export interface ShortStraddleScanResponse {
+  live_option_chain_available: boolean;
+  data_source: string;
+  last_updated: string;
+  last_updated_formatted: string;
+  selected_expiry: string;
+  selected_expiry_formatted: string;
+  available_expiries: {
+    series: string;
+    expiry_date: string;
+    expiry_formatted: string;
+    days_to_expiry: number;
+  }[];
+  eligible_count: number;
+  opportunities: ShortStraddleOpportunity[];
+  reference_contracts: OptionContractReference[];
+  risk_warning: string;
+}
+
+export async function fetchShortStraddleOpportunities(
+  expiryDate?: string,
+  refresh = false
+): Promise<ShortStraddleScanResponse> {
+  const params = new URLSearchParams();
+  if (expiryDate) params.set("expiry_date", expiryDate);
+  if (refresh) params.set("refresh", "true");
+  const qs = params.toString();
+  const res = await fetch(`${getApiBase()}/api/options/short-straddles${qs ? `?${qs}` : ""}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`Failed to fetch options scan (${res.status})`);
+  return res.json();
+}
+
