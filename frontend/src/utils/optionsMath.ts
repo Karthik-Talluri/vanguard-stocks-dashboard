@@ -9,6 +9,8 @@ export type OptionStrategyType =
   | "long_straddle"
   | "iron_condor";
 
+export type OutlookType = "neutral" | "bullish" | "bearish";
+
 export interface OptionLeg {
   id: string;
   label: string;
@@ -96,6 +98,52 @@ export function getStrikeStep(spot: number): number {
 
 export function roundToStrikeStep(value: number, step: number): number {
   return Math.max(step, Math.round(value / step) * step);
+}
+
+/**
+ * Computes valid exchange-listed Put & Call selling strikes for the Adaptive Short Strangle
+ * based on spot price, market outlook, and the stock's actual strike interval.
+ *
+ * Rules (for standard F&O stocks >= ₹600):
+ * - Neutral:  Put = Spot - 100, Call = Spot + 100
+ * - Bullish:  Put = Spot - 50,  Call = Spot + 150
+ * - Bearish:  Put = Spot - 150, Call = Spot + 50
+ * For lower-priced stocks (< ₹600), distances scale proportionally so Put strikes remain positive & realistic.
+ */
+export function computeAdaptiveStrangleStrikes(
+  spot: number,
+  outlook: OutlookType
+): {
+  putStrike: number;
+  callStrike: number;
+  putDistance: number;
+  callDistance: number;
+  strikeStep: number;
+  isScaled: boolean;
+} {
+  const strikeStep = getStrikeStep(spot);
+  const rawOffsets: Record<OutlookType, { put: number; call: number }> = {
+    neutral: { put: 100, call: 100 },
+    bullish: { put: 50, call: 150 },
+    bearish: { put: 150, call: 50 },
+  };
+
+  const isScaled = spot < 600;
+  const scale = isScaled ? Math.max(0.15, spot / 1400) : 1;
+  const targetPut = spot - rawOffsets[outlook].put * scale;
+  const targetCall = spot + rawOffsets[outlook].call * scale;
+
+  const putStrike = roundToStrikeStep(targetPut, strikeStep);
+  const callStrike = Math.max(putStrike + strikeStep, roundToStrikeStep(targetCall, strikeStep));
+
+  return {
+    putStrike,
+    callStrike,
+    putDistance: Math.round(putStrike - spot),
+    callDistance: Math.round(callStrike - spot),
+    strikeStep,
+    isScaled,
+  };
 }
 
 export function buildStrategyLegs(
